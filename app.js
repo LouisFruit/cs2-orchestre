@@ -1503,7 +1503,7 @@
     faSignature = sig;
     faLignesLues = (r.data || []).length;
     faPartielle = !!r.partielle;
-    faRows = r.data || [];
+    faRows = (r.data || []).filter((d) => faRobotCle(d) !== "v1"); // v2.41 : un seul agent, 3 profils ; la v1 reste en base, non affichée
     const yAvant = window.scrollY;
     dessinerFantome();
     if (yAvant > 0) window.scrollTo(0, yAvant);
@@ -1542,7 +1542,12 @@
     if (aVal(d.equipe1)) t = t.replace(/equipe1/g, d.equipe1);
     if (aVal(d.equipe2)) t = t.replace(/equipe2/g, d.equipe2);
     const bas = t.toLowerCase();
-    if (aVal(d.sens) && !bas.includes(String(d.sens).toLowerCase())) t += " · sens " + d.sens;
+    if (aVal(d.sens)) {
+      let sn = String(d.sens); // codes equipe1 / equipe2 (y compris « equipe1 plus ») → noms ; autres valeurs affichées telles quelles
+      if (aVal(d.equipe1)) sn = sn.replace(/equipe1/g, d.equipe1);
+      if (aVal(d.equipe2)) sn = sn.replace(/equipe2/g, d.equipe2);
+      if (!bas.includes(sn.toLowerCase())) t += " · sens " + sn;
+    }
     if (aVal(d.ligne) && !bas.includes(String(Number(d.ligne))) && !bas.includes(String(d.ligne))) t += " · ligne " + d.ligne;
     return t;
   }
@@ -1696,7 +1701,7 @@
 
   function dessinerFantomeAccueil(zone, cles) {
     faBarreFiltres(zone, true);
-    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, tous agents" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
+    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, 3 profils" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
     if (!faRows.length) zone.appendChild(el("p", "discret petit", "Aucun pari pour le moment : ils apparaîtront ici après le prochain import."));
     const filtre = faFiltrer(faRows);
     const stats = {}; cles.forEach((k) => { stats[k] = faAgreger(filtre.filter((d) => faRobotCle(d) === k)); });
@@ -1741,10 +1746,6 @@
       cb.appendChild(lg);
     } else cb.appendChild(el("p", "discret petit", "La courbe apparaît à partir de 2 paris terminés."));
     zone.appendChild(cb);
-    const v0 = el("button", "bouton secondaire", "🤖 Agent v0 : le premier essai →");
-    v0.type = "button"; v0.style.width = "100%"; v0.style.marginBottom = "10px";
-    v0.addEventListener("click", () => aller("agent"));
-    zone.appendChild(v0);
     faPied(zone);
   }
 

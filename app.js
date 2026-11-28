@@ -6,7 +6,7 @@
   });
 
   const $ = (id) => document.getElementById(id);
-  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent", fantome: "Agent fantôme" };
+  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent", fantome: "Robots fantômes" };
   let pageCourante = "collecte";
   let minuteur = null;
   let matchsCache = [];
@@ -1453,10 +1453,25 @@
   }
 
 
-  /* ---------- page « Agent fantôme » (v2.39) : lecture seule de la vue app_paris_fantome, ARGENT FICTIF ---------- */
-  // Aucune écriture ; la vue est créée par la Collecte. Mise fixe 10 € (1 % de 1 000 €), ROI = gain / mises.
-  const FA_DEPART = 1000, FA_MISE = 10;
+  /* ---------- page « Robots fantômes » (v2.39) : lecture seule de la vue app_paris_fantome, ARGENT FICTIF ---------- */
+  // Aucune écriture ; la vue est créée par la Collecte. Banque de départ 1 000 € par robot.
+  // Mise affichée : A 10 € fixes (calculée ici si la colonne est vide), B 1 % de la banque et C Kelly ¼ (colonnes mise_* / gain_* de la vue ; si vides : A).
+  const FA_DEPART = 1000, FA_MISE_A = 10;
+  const FA_ROBOTS = {
+    safe: { nom: "SAFE", couleur: "var(--ok)" },
+    modere: { nom: "MODÉRÉ", couleur: "var(--retard)" },
+    risque: { nom: "RISQUÉ", couleur: "var(--rouge)" },
+    v1: { nom: "v1 (référence)", couleur: "var(--veille)" }
+  };
+  const FA_ORDRE = ["safe", "modere", "risque", "v1"];
+  // noms de colonnes acceptés pour chaque choix de mise (le premier présent et rempli est utilisé)
+  const FA_COLS = {
+    A: { mise: ["mise_a", "mise_fixe", "mise_10"], gain: ["gain_a", "gain_fixe", "gain_10"], nom: "10 € fixes" },
+    B: { mise: ["mise_b", "mise_pct", "mise_1pct", "mise_1_pct"], gain: ["gain_b", "gain_pct", "gain_1pct", "gain_1_pct"], nom: "1 % de la banque" },
+    C: { mise: ["mise_c", "mise_kelly", "mise_kelly4", "mise_k4"], gain: ["gain_c", "gain_kelly", "gain_kelly4", "gain_k4"], nom: "Kelly ¼" }
+  };
   let faRows = [], faLignesLues = 0, faPartielle = false, faSignature = null, faAffiche = 100;
+  let faRobot = null, faPeriode = "tout", faFamille = "toutes", faMode = "A", faCols = { A: {}, B: {}, C: {} };
 
   async function chargerToutesFantome() {
     const PAGE = 200, out = [];
@@ -1478,12 +1493,12 @@
       vider(zone);
       const c = el("div", "carte");
       c.appendChild(el("strong", null, "En attente des données"));
-      c.appendChild(el("p", "discret petit", "La liste des paris fantômes n'est pas lisible pour le moment."));
+      c.appendChild(el("p", "discret petit", "La liste des paris des robots fantômes n'est pas lisible pour le moment."));
       zone.appendChild(c);
       faSignature = "erreur";
       return;
     }
-    const sig = JSON.stringify((r.data || []).map((d) => [d.n, d.resultat, d.heure_fin_carte_utc, d.importe_le]));
+    const sig = JSON.stringify((r.data || []).map((d) => [d.n, d.robot, d.resultat, d.heure_fin_carte_utc, d.importe_le]));
     if (sig === faSignature && zone.firstChild) return;
     faSignature = sig;
     faLignesLues = (r.data || []).length;
@@ -1503,22 +1518,76 @@
     if (s === "" || /^(en_?attente|attente|pending|en cours)/.test(s)) return "attente";
     return "inconnu";
   }
+  // robot lu tel qu'il arrive ; un nom inconnu est affiché tel quel (jamais deviné)
+  function faRobotCle(d) {
+    const s = String(d.robot === null || d.robot === undefined ? "" : d.robot).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+    if (!s) return "inconnu";
+    if (/^safe/.test(s)) return "safe";
+    if (/^mod/.test(s)) return "modere";
+    if (/^risq/.test(s)) return "risque";
+    if (/^(v1|projection)/.test(s)) return "v1";
+    return "autre:" + String(d.robot);
+  }
+  const faInfoRobot = (cle) => FA_ROBOTS[cle] || { nom: cle.startsWith("autre:") ? cle.slice(6) : "robot inconnu", couleur: "var(--veille)" };
   const eur = (x) => (x === null || x === undefined || x === "" || isNaN(Number(x)) ? "—" : Number(x).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €");
   const sgnEur = (x) => (Number(x) > 0 ? "+" : "") + eur(x);
-  function faGain(d, st) {
-    if (st === "gagne") { const c = Number(d.cote); return isFinite(c) && c > 0 ? FA_MISE * (c - 1) : null; }
-    if (st === "perdu") return -FA_MISE;
-    return 0;
+  const faNum = (x) => (x === null || x === undefined || x === "" || !isFinite(Number(x)) ? null : Number(x));
+  const faPhase = (d) => { const p = String(d.phase || "").toLowerCase(); return p.startsWith("avant") ? "avant" : (p.startsWith("direct") ? "direct" : "inconnue"); };
+  const faNomPhase = { avant: "Avant match", direct: "En direct", inconnue: "Phase inconnue" };
+  const faHeure = (iso) => (iso ? heurePar(iso) : "—");
+  const faFam = (d) => (aVal(d.famille) ? String(d.famille) : "famille inconnue");
+
+  // repère les colonnes de mise / gain réellement remplies dans la vue
+  function faReperer() {
+    ["A", "B", "C"].forEach((m) => {
+      const trouve = (liste) => liste.find((c) => faRows.some((d) => faNum(d[c]) !== null)) || null;
+      faCols[m] = { mise: trouve(FA_COLS[m].mise), gain: trouve(FA_COLS[m].gain) };
+    });
   }
+  const faModeEff = () => (faMode !== "A" && !(faCols[faMode].mise && faCols[faMode].gain) ? "A" : faMode);
+  function faMise(d) {
+    const m = faModeEff(), c = faCols[m].mise;
+    if (c && faNum(d[c]) !== null) return faNum(d[c]);
+    return m === "A" ? FA_MISE_A : null;
+  }
+  function faGain(d, st) {
+    if (st !== "gagne" && st !== "perdu") return 0;
+    const m = faModeEff(), c = faCols[m].gain;
+    if (c && faNum(d[c]) !== null) return faNum(d[c]);
+    if (m !== "A") return null;
+    const mise = faMise(d), cote = faNum(d.cote);
+    if (st === "perdu") return -mise;
+    return cote !== null && cote > 0 ? mise * (cote - 1) : null;
+  }
+
+  function faFiltrer(rows) {
+    let lim = null;
+    if (faPeriode === "7j") lim = Date.now() - 7 * 86400e3;
+    if (faPeriode === "30j") lim = Date.now() - 30 * 86400e3;
+    return rows.filter((d) => (lim === null || Date.parse(d.heure_decision_utc) >= lim) && (faFamille === "toutes" || faFam(d) === faFamille));
+  }
+
+  // points de la banque (ordre de règlement) et pire baisse
+  function faCourbe(rows) {
+    const fin = rows.filter((d) => { const st = faStatut(d.resultat); return st === "gagne" || st === "perdu" || st === "annule"; })
+      .sort((x, y) => String(x.heure_fin_carte_utc || x.heure_decision_utc).localeCompare(String(y.heure_fin_carte_utc || y.heure_decision_utc)) || (Number(x.n) - Number(y.n)));
+    let b = FA_DEPART; const pts = [];
+    fin.forEach((d) => { const g = faGain(d, faStatut(d.resultat)); b += g === null ? 0 : g; pts.push({ t: Date.parse(d.heure_fin_carte_utc || d.heure_decision_utc), y: b }); });
+    let pic = FA_DEPART, pire = 0, pirePct = 0;
+    pts.forEach((p) => { if (p.y > pic) pic = p.y; const bais = pic - p.y; if (bais > pire) { pire = bais; pirePct = bais / pic * 100; } });
+    return { pts, pire, pirePct };
+  }
+
   function faAgreger(rows) {
-    const a = { n: rows.length, gagnes: 0, perdus: 0, annules: 0, attente: 0, inconnus: 0, sansCote: 0, gain: 0, mises: 0 };
+    const a = { n: rows.length, gagnes: 0, perdus: 0, annules: 0, attente: 0, inconnus: 0, sansGain: 0, gain: 0, mises: 0, coteS: 0, coteN: 0 };
     rows.forEach((d) => {
       const st = faStatut(d.resultat);
+      const c = faNum(d.cote); if (c !== null) { a.coteS += c; a.coteN++; }
       if (st === "gagne" || st === "perdu") {
-        const g = faGain(d, st);
-        if (g === null) { a.sansCote++; return; }
+        const g = faGain(d, st), m = faMise(d);
+        if (g === null || m === null) { a.sansGain++; return; }
         if (st === "gagne") a.gagnes++; else a.perdus++;
-        a.gain += g; a.mises += FA_MISE;
+        a.gain += g; a.mises += m;
       } else if (st === "annule") a.annules++;
       else if (st === "inconnu") { a.inconnus++; a.attente++; }
       else a.attente++;
@@ -1526,6 +1595,10 @@
     a.termines = a.gagnes + a.perdus;
     a.roi = a.mises > 0 ? a.gain / a.mises : null;
     a.reussite = a.termines > 0 ? a.gagnes / a.termines : null;
+    a.coteMoy = a.coteN ? a.coteS / a.coteN : null;
+    const cb = faCourbe(rows);
+    a.pts = cb.pts; a.pire = cb.pire; a.pirePct = cb.pirePct;
+    a.banque = FA_DEPART + a.gain;
     return a;
   }
   function faLigneStats(a) {
@@ -1535,113 +1608,192 @@
     const b = badgeFaible(a.termines); if (b) l.appendChild(b);
     return l;
   }
-  const faPhase = (d) => { const p = String(d.phase || "").toLowerCase(); return p.startsWith("avant") ? "avant" : (p.startsWith("direct") ? "direct" : "inconnue"); };
-  const faNomPhase = { avant: "Avant match", direct: "En direct", inconnue: "Phase inconnue" };
-  const faHeure = (iso) => (iso ? heurePar(iso) : "—");
+
+  // courbes de plusieurs banques sur un même graphique (x = heure de règlement)
+  function courbeMultiSvg(series) {
+    const NS = "http://www.w3.org/2000/svg", W = 320, H = 130, P = 8;
+    const toutes = [].concat.apply([], series.map((s) => s.pts));
+    if (toutes.length < 2) return null;
+    const ts = toutes.map((p) => p.t), ys = toutes.map((p) => p.y).concat([FA_DEPART]);
+    const t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts), spT = (t1 - t0) || 1;
+    const mn = Math.min.apply(null, ys), mx = Math.max.apply(null, ys), spY = (mx - mn) || 1;
+    const X = (t) => P + (W - 2 * P) * (t - t0) / spT, Y = (v) => H - P - (H - 2 * P) * (v - mn) / spY;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("class", "courbe-agent");
+    const ligne0 = document.createElementNS(NS, "line");
+    ligne0.setAttribute("x1", P); ligne0.setAttribute("x2", W - P); ligne0.setAttribute("y1", Y(FA_DEPART).toFixed(1)); ligne0.setAttribute("y2", Y(FA_DEPART).toFixed(1));
+    ligne0.setAttribute("stroke", "currentColor"); ligne0.setAttribute("stroke-width", "0.5"); ligne0.setAttribute("opacity", "0.35");
+    svg.appendChild(ligne0);
+    series.forEach((s) => {
+      if (!s.pts.length) return;
+      const pts = [{ t: s.pts[0].t, y: FA_DEPART }].concat(s.pts);
+      const poly = document.createElementNS(NS, "polyline");
+      poly.setAttribute("points", pts.map((p) => X(p.t).toFixed(1) + "," + Y(p.y).toFixed(1)).join(" "));
+      poly.setAttribute("fill", "none"); poly.setAttribute("stroke-width", "2");
+      poly.style.stroke = s.couleur;
+      if (s.pointille) poly.setAttribute("stroke-dasharray", "4 3");
+      svg.appendChild(poly);
+    });
+    return svg;
+  }
+
+  function faBarreFiltres(zone, avecMise) {
+    const barre = (titre, options, actuel, choisir) => {
+      const l = el("div", "filtres");
+      l.appendChild(el("span", "discret petit", titre + " : "));
+      options.forEach(([val, txt]) => {
+        const b = el("button", "filtre" + (val === actuel ? " actif" : ""), txt); b.type = "button";
+        b.addEventListener("click", () => { choisir(val); faAffiche = 100; dessinerFantome(); });
+        l.appendChild(b);
+      });
+      zone.appendChild(l);
+    };
+    barre("Période", [["7j", "7 jours"], ["30j", "30 jours"], ["tout", "Tout"]], faPeriode, (v) => { faPeriode = v; });
+    const fams = Array.from(new Set(faRows.map(faFam))).sort();
+    barre("Famille", [["toutes", "Toutes"]].concat(fams.map((f) => [f, f])), faFamille, (v) => { faFamille = v; });
+    if (avecMise) barre("Mise", ["A", "B", "C"].map((m) => [m, m + " · " + FA_COLS[m].nom]), faMode, (v) => { faMode = v; });
+    if (faMode !== "A" && faModeEff() === "A") zone.appendChild(el("p", "discret petit", "Les colonnes de mise « " + FA_COLS[faMode].nom + " » sont vides pour le moment : mise A (10 € fixes) affichée."));
+    if (faPeriode !== "tout" || faFamille !== "toutes") zone.appendChild(el("p", "discret petit", "Filtres actifs : la banque ne compte que les paris filtrés."));
+  }
+
+  function faPied(zone) {
+    const imp = faRows.map((d) => d.importe_le).filter(Boolean).sort().pop();
+    zone.appendChild(el("p", "discret petit", "Dernier import : " + (imp ? faHeure(imp) : "—")));
+  }
 
   function dessinerFantome() {
     const zone = $("fantome-contenu");
     vider(zone);
-    zone.appendChild(el("div", "bandeau fantome", "👻 ARGENT FICTIF : aucune mise réelle. Banque de départ 1 000 €, mise fixe 10 € (1 %) par pari. Lecture seule."));
-    const tot = faAgreger(faRows);
-    const banque = FA_DEPART + tot.gain;
+    zone.appendChild(el("div", "bandeau fantome", "👻 ARGENT FICTIF : aucune mise réelle. Banque de départ 1 000 € par robot. Lecture seule."));
+    faReperer();
+    const cles = [];
+    faRows.forEach((d) => { const k = faRobotCle(d); if (!cles.includes(k)) cles.push(k); });
+    cles.sort((a, b) => { const ia = FA_ORDRE.indexOf(a), ib = FA_ORDRE.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+    if (faRobot && !cles.includes(faRobot)) faRobot = null;
+    if (faRobot) dessinerFantomeRobot(zone, cles); else dessinerFantomeAccueil(zone, cles);
+  }
 
-    // bandeau de synthèse
-    const c = el("div", "carte");
-    c.appendChild(el("h3", "titre-version", "Banque fictive : " + eur(banque)));
-    c.appendChild(el("p", "discret petit", "Départ " + eur(FA_DEPART) + " · variation " + (tot.termines ? sgnEur(tot.gain) : "—") + (tot.termines ? " (" + sgn(tot.gain / FA_DEPART * 100) + " %)" : "")));
-    c.appendChild(el("p", null, tot.n + " pari" + (tot.n > 1 ? "s" : "") + " · " + tot.gagnes + " gagné" + (tot.gagnes > 1 ? "s" : "") + " · " + tot.perdus + " perdu" + (tot.perdus > 1 ? "s" : "") + " · " + tot.attente + " en attente" + (tot.annules ? " · " + tot.annules + " annulé" + (tot.annules > 1 ? "s" : "") : "")));
-    c.appendChild(faLigneStats(tot));
-    if (tot.inconnus) c.appendChild(el("p", "discret petit", "⚠ " + tot.inconnus + " résultat(s) non reconnu(s), comptés en attente et affichés tels quels dans la liste."));
-    if (tot.sansCote) c.appendChild(el("p", "discret petit", "⚠ " + tot.sansCote + " pari(s) gagné(s) sans cote : non comptés dans le gain."));
-    zone.appendChild(c);
-
-    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, " + Math.min(faAffiche, faRows.length) + " affichés dans la liste" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
-
+  function dessinerFantomeAccueil(zone, cles) {
+    faBarreFiltres(zone, true);
+    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, tous robots" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
     if (!faRows.length) {
       const v = el("div", "carte");
       v.appendChild(el("strong", null, "Aucun pari pour le moment"));
-      v.appendChild(el("p", "discret petit", "Les paris de l'agent fantôme apparaîtront ici après le prochain import."));
+      v.appendChild(el("p", "discret petit", "Les paris des robots fantômes apparaîtront ici après le prochain import."));
       zone.appendChild(v);
       return;
     }
+    const filtre = faFiltrer(faRows);
+    const stats = {}; cles.forEach((k) => { stats[k] = faAgreger(filtre.filter((d) => faRobotCle(d) === k)); });
 
-    // courbe de la banque, pari après pari (paris terminés, par heure de règlement)
-    const fin = faRows.filter((d) => { const st = faStatut(d.resultat); return st === "gagne" || st === "perdu" || st === "annule"; })
-      .sort((x, y) => String(x.heure_fin_carte_utc || x.heure_decision_utc).localeCompare(String(y.heure_fin_carte_utc || y.heure_decision_utc)) || (Number(x.n) - Number(y.n)));
+    const carte = (k, ref) => {
+      const a = stats[k], info = faInfoRobot(k);
+      const c = el("div", "carte fa-carte" + (ref ? " fa-ref" : ""));
+      c.style.borderTopColor = info.couleur; c.setAttribute("role", "button"); c.tabIndex = 0;
+      const t = el("strong", null, info.nom); t.style.color = info.couleur; c.appendChild(t);
+      c.appendChild(el("div", "fa-banque", eur(a.banque)));
+      c.appendChild(el("div", "discret petit", a.n + " paris · " + a.gagnes + " G / " + a.perdus + " P"));
+      c.appendChild(el("div", null, "Réussite " + (a.reussite === null ? "—" : fmtNb(a.reussite * 100, 0) + " %")));
+      c.appendChild(el("div", null, "Cote moy. " + (a.coteMoy === null ? "—" : fmtNb(a.coteMoy, 2))));
+      c.appendChild(el("div", null, "ROI " + (a.roi === null ? "—" : fmtNb(a.roi * 100, 1) + " %")));
+      c.appendChild(el("div", null, "Gain " + (a.termines ? sgnEur(a.gain) : "—")));
+      c.appendChild(el("div", null, "Pire baisse " + (a.pire > 0 ? "−" + eur(a.pire) : "—")));
+      const b = badgeFaible(a.termines); if (b) c.appendChild(b);
+      c.addEventListener("click", () => { faRobot = k; faAffiche = 100; dessinerFantome(); window.scrollTo(0, 0); });
+      return c;
+    };
+    const principaux = cles.filter((k) => k !== "v1");
+    const grille = el("div", "fa-grille");
+    principaux.forEach((k) => grille.appendChild(carte(k, false)));
+    zone.appendChild(grille);
+    if (cles.includes("v1")) { const g2 = el("div", "fa-grille fa-grille-ref"); g2.appendChild(carte("v1", true)); zone.appendChild(g2); }
+    const alertes = [];
+    cles.forEach((k) => { const a = stats[k]; if (a.inconnus) alertes.push(faInfoRobot(k).nom + " : " + a.inconnus + " résultat(s) non reconnu(s), comptés en attente"); if (a.sansGain) alertes.push(faInfoRobot(k).nom + " : " + a.sansGain + " pari(s) terminé(s) sans mise ou gain, non comptés"); });
+    if (alertes.length) zone.appendChild(el("p", "discret petit", "⚠ " + alertes.join(" · ")));
+    zone.appendChild(el("p", "discret petit", "Touche un robot pour voir son détail."));
+
+    // courbe : les banques sur le même graphique, v1 en pointillé
     const cb = el("div", "carte");
-    cb.appendChild(el("strong", null, "Courbe de la banque (pari après pari)"));
-    if (fin.length >= 2) {
-      let b = FA_DEPART; const pts = [{ y: b }];
-      fin.forEach((d) => { const g = faGain(d, faStatut(d.resultat)); b += g === null ? 0 : g; pts.push({ y: b }); });
-      const sv = courbeAgentSvg(pts, (v) => eur(v));
-      if (sv) cb.appendChild(sv);
+    cb.appendChild(el("strong", null, "Courbe des banques"));
+    const series = cles.map((k) => ({ cle: k, pts: stats[k].pts, couleur: faInfoRobot(k).couleur, pointille: k === "v1" }));
+    const sv = courbeMultiSvg(series);
+    if (sv) {
+      cb.appendChild(sv);
+      const lg = el("p", "discret petit");
+      series.forEach((s, i) => { const sp = el("span", null, (i ? " · " : "") + (s.pointille ? "┄ " : "━ ") + faInfoRobot(s.cle).nom + " " + eur(stats[s.cle].banque)); sp.style.color = s.couleur; lg.appendChild(sp); });
+      cb.appendChild(lg);
     } else cb.appendChild(el("p", "discret petit", "La courbe apparaît à partir de 2 paris terminés."));
     zone.appendChild(cb);
+    faPied(zone);
+  }
 
-    // tableaux par phase puis par famille × phase
-    const grp = (rows, cle) => { const m = new Map(); rows.forEach((d) => { const k = cle(d); if (!m.has(k)) m.set(k, []); m.get(k).push(d); }); return m; };
-    const cp = el("div", "carte");
-    cp.appendChild(el("strong", null, "Par phase"));
-    ["avant", "direct", "inconnue"].forEach((ph) => {
-      const r = faRows.filter((d) => faPhase(d) === ph);
-      if (!r.length) return;
-      const l = el("div", "ligne-carte"); l.style.display = "block";
-      l.appendChild(el("div", null, faNomPhase[ph]));
-      l.appendChild(faLigneStats(faAgreger(r)));
-      cp.appendChild(l);
-    });
-    zone.appendChild(cp);
+  function dessinerFantomeRobot(zone, cles) {
+    const info = faInfoRobot(faRobot);
+    const retour = el("button", "bouton-mini", "← Les robots"); retour.type = "button";
+    retour.addEventListener("click", () => { faRobot = null; faAffiche = 100; dessinerFantome(); window.scrollTo(0, 0); });
+    zone.appendChild(retour);
+    const h = el("h3", "titre-version", "Robot " + info.nom); h.style.color = info.couleur; zone.appendChild(h);
+    const sel = el("div", "filtres");
+    cles.forEach((k) => { const b = el("button", "filtre" + (k === faRobot ? " actif" : ""), faInfoRobot(k).nom); b.type = "button"; b.addEventListener("click", () => { faRobot = k; faAffiche = 100; dessinerFantome(); }); sel.appendChild(b); });
+    zone.appendChild(sel);
+    faBarreFiltres(zone, true);
+    const rows = faFiltrer(faRows.filter((d) => faRobotCle(d) === faRobot));
+    const a = faAgreger(rows);
+    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + rows.length + " paris de ce robot (filtres appliqués), " + Math.min(faAffiche, rows.length) + " affichés dans la liste" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
 
-    const fams = Array.from(grp(faRows, (d) => (aVal(d.famille) ? String(d.famille) : "famille inconnue")).entries()).sort((x, y) => y[1].length - x[1].length);
-    fams.forEach(([nom, rows]) => {
+    const c = el("div", "carte");
+    c.style.borderTop = "4px solid " + info.couleur;
+    c.appendChild(el("strong", null, "Banque fictive : " + eur(a.banque)));
+    c.appendChild(el("p", "discret petit", "Départ " + eur(FA_DEPART) + " · mise " + FA_COLS[faModeEff()].nom + " · pire baisse " + (a.pire > 0 ? "−" + eur(a.pire) + " (−" + fmtNb(a.pirePct, 1) + " %)" : "—")));
+    c.appendChild(el("p", null, a.n + " pari" + (a.n > 1 ? "s" : "") + " · " + a.gagnes + " gagné" + (a.gagnes > 1 ? "s" : "") + " · " + a.perdus + " perdu" + (a.perdus > 1 ? "s" : "") + " · " + a.attente + " en attente" + (a.annules ? " · " + a.annules + " annulé" + (a.annules > 1 ? "s" : "") : "") + " · cote moyenne " + (a.coteMoy === null ? "—" : fmtNb(a.coteMoy, 2))));
+    c.appendChild(faLigneStats(a));
+    if (a.inconnus) c.appendChild(el("p", "discret petit", "⚠ " + a.inconnus + " résultat(s) non reconnu(s), comptés en attente et affichés tels quels."));
+    if (a.sansGain) c.appendChild(el("p", "discret petit", "⚠ " + a.sansGain + " pari(s) terminé(s) sans mise ou gain : non comptés."));
+    zone.appendChild(c);
+    if (!rows.length) { zone.appendChild(el("div", "carte", "Aucun pari avec ces filtres.")); faPied(zone); return; }
+
+    const cb = el("div", "carte");
+    cb.appendChild(el("strong", null, "Courbe de la banque (pari après pari)"));
+    const sv = courbeMultiSvg([{ pts: a.pts, couleur: info.couleur, pointille: false }]);
+    if (sv) cb.appendChild(sv); else cb.appendChild(el("p", "discret petit", "La courbe apparaît à partir de 2 paris terminés."));
+    zone.appendChild(cb);
+
+    // tableau famille × phase
+    const grp = (rs, cle) => { const m = new Map(); rs.forEach((d) => { const k = cle(d); if (!m.has(k)) m.set(k, []); m.get(k).push(d); }); return m; };
+    Array.from(grp(rows, faFam).entries()).sort((x, y) => y[1].length - x[1].length).forEach(([nom, rs]) => {
       const cf = el("div", "carte");
       cf.appendChild(el("strong", null, nom));
-      const l0 = el("div", "ligne-carte"); l0.style.display = "block";
-      l0.appendChild(el("div", "discret petit", "Toutes phases"));
-      l0.appendChild(faLigneStats(faAgreger(rows)));
-      cf.appendChild(l0);
-      ["avant", "direct", "inconnue"].forEach((ph) => {
-        const r = rows.filter((d) => faPhase(d) === ph);
-        if (!r.length) return;
-        const l = el("div", "ligne-carte"); l.style.display = "block";
-        l.appendChild(el("div", "discret petit", faNomPhase[ph]));
-        l.appendChild(faLigneStats(faAgreger(r)));
-        cf.appendChild(l);
-      });
+      const ligne = (titre, r) => { const l = el("div", "ligne-carte"); l.style.display = "block"; l.appendChild(el("div", "discret petit", titre)); l.appendChild(faLigneStats(faAgreger(r))); cf.appendChild(l); };
+      ligne("Toutes phases", rs);
+      ["avant", "direct", "inconnue"].forEach((ph) => { const r = rs.filter((d) => faPhase(d) === ph); if (r.length) ligne(faNomPhase[ph], r); });
       zone.appendChild(cf);
     });
 
-    // liste des paris, du plus récent au plus ancien
     zone.appendChild(el("h3", null, "Les paris, du plus récent au plus ancien"));
-    const liste = faRows.slice().sort((x, y) => String(y.heure_decision_utc).localeCompare(String(x.heure_decision_utc)) || (Number(y.n) - Number(x.n)));
+    const liste = rows.slice().sort((x, y) => String(y.heure_decision_utc).localeCompare(String(x.heure_decision_utc)) || (Number(y.n) - Number(x.n)));
     liste.slice(0, faAffiche).forEach((d) => {
       const st = faStatut(d.resultat);
-      const cp2 = el("div", "carte" + (st === "perdu" ? " fa-perdu" : ""));
+      const cp = el("div", "carte" + (st === "perdu" ? " fa-perdu" : ""));
       const t = el("div", null);
       t.appendChild(el("strong", null, (aVal(d.equipe1) ? d.equipe1 : "?") + " – " + (aVal(d.equipe2) ? d.equipe2 : "?")));
       t.appendChild(el("div", "discret petit", faHeure(d.heure_decision_utc) + " · " + (aVal(d.carte_nom) ? d.carte_nom : (aVal(d.carte) ? "carte " + d.carte : "carte ?")) + " · " + faNomPhase[faPhase(d)] + (aVal(d.round) ? " · round " + d.round : "") + (aVal(d.score_e1_e2) ? " · score " + d.score_e1_e2 : "")));
-      cp2.appendChild(t);
-      const p = Number(d.p), pTxt = isFinite(p) && aVal(d.p) ? fmtNb(p <= 1 ? p * 100 : p, 1) + " %" : "—";
-      cp2.appendChild(el("p", null, (aVal(d.famille) ? d.famille + " · " : "") + (aVal(d.pari) ? d.pari : "pari ?") + " · proba " + pTxt + " · cote " + (aVal(d.cote) ? fmtNb(d.cote, 2) : "—")));
+      cp.appendChild(t);
+      const p = faNum(d.p), pTxt = p !== null ? fmtNb(p <= 1 ? p * 100 : p, 1) + " %" : "—";
+      cp.appendChild(el("p", null, (aVal(d.famille) ? d.famille + " · " : "") + (aVal(d.pari) ? d.pari : "pari ?") + " · proba " + pTxt + " · cote " + (aVal(d.cote) ? fmtNb(d.cote, 2) : "—")));
       const r = el("p", null);
       if (st === "inconnu") r.appendChild(el("span", "puce avenir", String(d.resultat)));
       else r.appendChild(puceStatut(st === "attente" ? "en_attente" : st));
-      const g = faGain(d, st);
-      if (st === "gagne" || st === "perdu") r.appendChild(document.createTextNode(" " + (g === null ? "gain —" : sgnEur(g)) + (aVal(d.heure_fin_carte_utc) ? " · réglé " + faHeure(d.heure_fin_carte_utc) : "")));
-      cp2.appendChild(r);
-      zone.appendChild(cp2);
+      const m = faMise(d), g = faGain(d, st);
+      r.appendChild(document.createTextNode(" mise " + (m === null ? "—" : eur(m)) + ((st === "gagne" || st === "perdu") ? " · " + (g === null ? "gain —" : sgnEur(g)) + (aVal(d.heure_fin_carte_utc) ? " · réglé " + faHeure(d.heure_fin_carte_utc) : "") : "")));
+      cp.appendChild(r);
+      zone.appendChild(cp);
     });
     if (liste.length > faAffiche) {
       const b = el("button", "bouton secondaire", "Afficher 100 de plus (" + (liste.length - faAffiche) + " restants)");
-      b.type = "button";
-      b.addEventListener("click", () => { faAffiche += 100; dessinerFantome(); });
+      b.type = "button"; b.addEventListener("click", () => { faAffiche += 100; dessinerFantome(); });
       zone.appendChild(b);
     }
-
-    // pied de page : heure du dernier import
-    const imp = faRows.map((d) => d.importe_le).filter(Boolean).sort().pop();
-    zone.appendChild(el("p", "discret petit", "Dernier import : " + (imp ? faHeure(imp) : "—")));
+    faPied(zone);
   }
 
   $("btn-agent").addEventListener("click", () => aller("agent"));

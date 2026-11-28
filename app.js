@@ -1602,17 +1602,17 @@
       const st = faStatut(d.resultat);
       if (faExclu(d)) { a.exclus++; return; }
       if (st === "annule") { a.annules++; return; }
-      a.n++;
-      const c = faNum(d.cote); if (c !== null) { a.coteS += c; a.coteN++; }
       if (st === "gagne" || st === "perdu") {
         const g = faGain(d, st), m = faMise(d);
         if (g === null || m === null) { a.sansGain++; return; }
+        const c = faNum(d.cote); if (c !== null) { a.coteS += c; a.coteN++; }
         if (st === "gagne") a.gagnes++; else a.perdus++;
         a.gain += g; a.mises += m;
       } else if (st === "inconnu") { a.inconnus++; a.attente++; }
       else a.attente++;
     });
     a.termines = a.gagnes + a.perdus;
+    a.n = a.termines; // « paris » = paris terminés (gagnés + perdus) ; « en cours » et « annulés » comptés à part
     a.roi = a.mises > 0 ? a.gain / a.mises : null;
     a.reussite = a.termines > 0 ? a.gagnes / a.termines : null;
     a.coteMoy = a.coteN ? a.coteS / a.coteN : null;
@@ -1624,7 +1624,7 @@
   function faLigneStats(a) {
     const l = el("span", "roi-ligne");
     l.appendChild(el("strong", null, "ROI " + (a.roi === null ? "—" : fmtNb(a.roi * 100, 1) + " %")));
-    l.appendChild(document.createTextNode(" · réussite " + (a.reussite === null ? "—" : fmtNb(a.reussite * 100, 0) + " %") + " · " + a.n + " pari" + (a.n > 1 ? "s" : "") + " (" + a.termines + " terminé" + (a.termines > 1 ? "s" : "") + ") · gain " + (a.termines ? sgnEur(a.gain) : "—") + " "));
+    l.appendChild(document.createTextNode(" · réussite " + (a.reussite === null ? "—" : fmtNb(a.reussite * 100, 0) + " %") + " · " + a.n + " pari" + (a.n > 1 ? "s" : "") + (a.attente ? " (+ " + a.attente + " en cours)" : "") + " · gain " + (a.termines ? sgnEur(a.gain) : "—") + " "));
     const b = badgeFaible(a.termines); if (b) l.appendChild(b);
     return l;
   }
@@ -1709,7 +1709,7 @@
       if (!faRows.some((d) => faRobotCle(d) === k)) { c.appendChild(el("div", "discret petit", "Aucun pari pour l'instant")); return c; }
       c.setAttribute("role", "button"); c.tabIndex = 0;
       c.appendChild(el("div", "fa-banque", eur(a.banque)));
-      c.appendChild(el("div", "discret petit", a.n + " paris · " + a.gagnes + " G / " + a.perdus + " P" + (a.annules ? " · " + a.annules + " annulé" + (a.annules > 1 ? "s" : "") : "")));
+      c.appendChild(el("div", "discret petit", a.n + " paris · " + a.gagnes + " G / " + a.perdus + " P" + (a.attente ? " · " + a.attente + " en cours" : "") + (a.annules ? " · " + a.annules + " annulé" + (a.annules > 1 ? "s" : "") : "")));
       c.appendChild(el("div", null, "Réussite " + (a.reussite === null ? "—" : fmtNb(a.reussite * 100, 0) + " %")));
       c.appendChild(el("div", null, "Cote moy. " + (a.coteMoy === null ? "—" : fmtNb(a.coteMoy, 2))));
       c.appendChild(el("div", null, "ROI " + (a.roi === null ? "—" : fmtNb(a.roi * 100, 1) + " %")));

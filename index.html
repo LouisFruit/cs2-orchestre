@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=2.39.1">
+<link rel="stylesheet" href="style.css?v=2.40">
 </head>
 <body>
 
@@ -105,20 +105,17 @@
     </section>
     <section id="page-paris" class="page cache">
       <h2>Paris</h2>
-      <button id="btn-agent" type="button" class="bouton secondaire">🤖 Agent (argent fictif)</button>
-      <button id="btn-fantome" type="button" class="bouton secondaire">👻 Robots fantômes (argent fictif)</button>
       <div id="paris-contenu"></div>
     </section>
     <!-- Agent (v2.38) : page ouverte depuis l'onglet Paris -->
     <section id="page-agent" class="page cache">
-      <button id="btn-agent-retour" type="button" class="bouton-mini">← Paris</button>
-      <h2>Agent</h2>
+      <button id="btn-agent-retour" type="button" class="bouton-mini">← Agents</button>
+      <h2>Agent v0</h2>
       <div id="agent-contenu"></div>
     </section>
     <!-- Robots fantômes (v2.39) : page ouverte depuis l'onglet Paris -->
     <section id="page-fantome" class="page cache">
-      <button id="btn-fantome-retour" type="button" class="bouton-mini">← Paris</button>
-      <h2>Robots fantômes</h2>
+      <h2>Agents</h2>
       <div id="fantome-contenu"></div>
     </section>
     <section id="page-reglages" class="page cache">
@@ -172,7 +169,7 @@
       </details>
 
       <button id="btn-deconnexion" class="bouton secondaire">Se déconnecter</button>
-      <p class="discret petit">Sy(m)phon-e-sport v2.39.1 · CS2'Orchestre</p>
+      <p class="discret petit">Sy(m)phon-e-sport v2.40 · CS2'Orchestre</p>
     </section>
   </main>
 
@@ -180,7 +177,7 @@
     <button data-page="collecte" class="actif"><span>📡</span>Collecte</button>
     <button data-page="matchs"><span>🎮</span>Matchs</button>
     <button data-page="analyse"><span>🔎</span>Analyse</button>
-    <button data-page="paris"><span>💶</span>Paris</button>
+    <button data-page="fantome"><span>🤖</span>Agents</button>
     <button data-page="reglages"><span>⚙️</span>Réglages</button>
   </nav>
 </div>
@@ -215,8 +212,8 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=2.39.1"></script>
-<script src="agent-calcul.js?v=2.39.1"></script>
-  <script src="app.js?v=2.39.1"></script>
+<script src="config.js?v=2.40"></script>
+<script src="agent-calcul.js?v=2.40"></script>
+  <script src="app.js?v=2.40"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
   });
 
   const $ = (id) => document.getElementById(id);
-  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent", fantome: "Robots fantômes" };
+  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent v0", fantome: "Agents" };
   let pageCourante = "collecte";
   let minuteur = null;
   let matchsCache = [];
@@ -82,7 +82,7 @@
     document.querySelectorAll(".page").forEach((p) => p.classList.add("cache"));
     $("page-" + page).classList.remove("cache");
     document.querySelectorAll(".onglets button").forEach((b) =>
-      b.classList.toggle("actif", b.dataset.page === page || ((page === "agent" || page === "fantome") && b.dataset.page === "paris")));
+      b.classList.toggle("actif", b.dataset.page === page || (page === "agent" && b.dataset.page === "fantome")));
     $("titre-page").textContent = TITRES[page];
     rafraichir();
   }
@@ -1453,8 +1453,8 @@
   }
 
 
-  /* ---------- page « Robots fantômes » (v2.39) : lecture seule de la vue app_paris_fantome, ARGENT FICTIF ---------- */
-  // Aucune écriture ; la vue est créée par la Collecte. Banque de départ 1 000 € par robot.
+  /* ---------- page « Agents » (v2.39 puis v2.40) : lecture seule de la vue app_paris_fantome, ARGENT FICTIF ---------- */
+  // Aucune écriture ; la vue est créée par la Collecte. Banque de départ 1 000 € par agent.
   // Mise affichée : A 10 € fixes (calculée ici si la colonne est vide), B 1 % de la banque et C Kelly ¼ (colonnes mise_* / gain_* de la vue ; si vides : A).
   const FA_DEPART = 1000, FA_MISE_A = 10;
   const FA_ROBOTS = {
@@ -1493,7 +1493,7 @@
       vider(zone);
       const c = el("div", "carte");
       c.appendChild(el("strong", null, "En attente des données"));
-      c.appendChild(el("p", "discret petit", "La liste des paris des robots fantômes n'est pas lisible pour le moment."));
+      c.appendChild(el("p", "discret petit", "La liste des paris des agents n'est pas lisible pour le moment."));
       zone.appendChild(c);
       faSignature = "erreur";
       return;
@@ -1528,7 +1528,7 @@
     if (/^(v1|projection)/.test(s)) return "v1";
     return "autre:" + String(d.robot);
   }
-  const faInfoRobot = (cle) => FA_ROBOTS[cle] || { nom: cle.startsWith("autre:") ? cle.slice(6) : "robot inconnu", couleur: "var(--veille)" };
+  const faInfoRobot = (cle) => FA_ROBOTS[cle] || { nom: cle.startsWith("autre:") ? cle.slice(6) : "inconnu", couleur: "var(--veille)" };
   const eur = (x) => (x === null || x === undefined || x === "" || isNaN(Number(x)) ? "—" : Number(x).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €");
   const sgnEur = (x) => (Number(x) > 0 ? "+" : "") + eur(x);
   const faNum = (x) => (x === null || x === undefined || x === "" || !isFinite(Number(x)) ? null : Number(x));
@@ -1684,7 +1684,7 @@
   function dessinerFantome() {
     const zone = $("fantome-contenu");
     vider(zone);
-    zone.appendChild(el("div", "bandeau fantome", "👻 ARGENT FICTIF : aucune mise réelle. Banque de départ 1 000 € par robot. Lecture seule."));
+    zone.appendChild(el("div", "bandeau fantome", "👻 ARGENT FICTIF : aucune mise réelle. Banque de départ 1 000 € par agent. Lecture seule."));
     faReperer();
     const cles = [];
     faRows.forEach((d) => { const k = faRobotCle(d); if (!cles.includes(k)) cles.push(k); });
@@ -1696,7 +1696,7 @@
 
   function dessinerFantomeAccueil(zone, cles) {
     faBarreFiltres(zone, true);
-    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, tous robots" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
+    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, tous agents" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
     if (!faRows.length) zone.appendChild(el("p", "discret petit", "Aucun pari pour le moment : ils apparaîtront ici après le prochain import."));
     const filtre = faFiltrer(faRows);
     const stats = {}; cles.forEach((k) => { stats[k] = faAgreger(filtre.filter((d) => faRobotCle(d) === k)); });
@@ -1705,7 +1705,7 @@
       const a = stats[k], info = faInfoRobot(k);
       const c = el("div", "carte fa-carte" + (ref ? " fa-ref" : ""));
       c.style.borderTopColor = info.couleur;
-      const t = el("strong", null, info.nom); t.style.color = info.couleur; c.appendChild(t);
+      const t = el("strong", null, "Agent " + info.nom); t.style.color = info.couleur; c.appendChild(t);
       if (!faRows.some((d) => faRobotCle(d) === k)) { c.appendChild(el("div", "discret petit", "Aucun pari pour l'instant")); return c; }
       c.setAttribute("role", "button"); c.tabIndex = 0;
       c.appendChild(el("div", "fa-banque", eur(a.banque)));
@@ -1727,36 +1727,40 @@
     const alertes = [];
     cles.forEach((k) => { const a = stats[k]; if (a.inconnus) alertes.push(faInfoRobot(k).nom + " : " + a.inconnus + " résultat(s) non reconnu(s), comptés en cours"); if (a.sansGain) alertes.push(faInfoRobot(k).nom + " : " + a.sansGain + " pari(s) terminé(s) sans mise ou gain, non comptés"); });
     if (alertes.length) zone.appendChild(el("p", "discret petit", "⚠ " + alertes.join(" · ")));
-    zone.appendChild(el("p", "discret petit", "Touche un robot pour voir son détail."));
+    zone.appendChild(el("p", "discret petit", "Touche un agent pour voir son détail."));
 
     // courbe : les banques sur le même graphique, v1 en pointillé
     const cb = el("div", "carte");
     cb.appendChild(el("strong", null, "Courbe des banques"));
-    const series = cles.map((k) => ({ cle: k, pts: stats[k].pts, couleur: faInfoRobot(k).couleur, pointille: k === "v1" }));
+    const series = cles.filter((k) => faRows.some((d) => faRobotCle(d) === k)).map((k) => ({ cle: k, pts: stats[k].pts, couleur: faInfoRobot(k).couleur, pointille: k === "v1" }));
     const sv = courbeMultiSvg(series);
     if (sv) {
       cb.appendChild(sv);
       const lg = el("p", "discret petit");
-      series.forEach((s, i) => { const sp = el("span", null, (i ? " · " : "") + (s.pointille ? "┄ " : "━ ") + faInfoRobot(s.cle).nom + " " + eur(stats[s.cle].banque)); sp.style.color = s.couleur; lg.appendChild(sp); });
+      series.forEach((s, i) => { const sp = el("span", null, (i ? " · " : "") + (s.pointille ? "┄ " : "━ ") + "Agent " + faInfoRobot(s.cle).nom + " " + eur(stats[s.cle].banque)); sp.style.color = s.couleur; lg.appendChild(sp); });
       cb.appendChild(lg);
     } else cb.appendChild(el("p", "discret petit", "La courbe apparaît à partir de 2 paris terminés."));
     zone.appendChild(cb);
+    const v0 = el("button", "bouton secondaire", "🤖 Agent v0 : le premier essai →");
+    v0.type = "button"; v0.style.width = "100%"; v0.style.marginBottom = "10px";
+    v0.addEventListener("click", () => aller("agent"));
+    zone.appendChild(v0);
     faPied(zone);
   }
 
   function dessinerFantomeRobot(zone, cles) {
     const info = faInfoRobot(faRobot);
-    const retour = el("button", "bouton-mini", "← Les robots"); retour.type = "button";
+    const retour = el("button", "bouton-mini", "← Les agents"); retour.type = "button";
     retour.addEventListener("click", () => { faRobot = null; faAffiche = 100; dessinerFantome(); window.scrollTo(0, 0); });
     zone.appendChild(retour);
-    const h = el("h3", "titre-version", "Robot " + info.nom); h.style.color = info.couleur; zone.appendChild(h);
+    const h = el("h3", "titre-version", "Agent " + info.nom); h.style.color = info.couleur; zone.appendChild(h);
     const sel = el("div", "filtres");
     cles.forEach((k) => { const b = el("button", "filtre" + (k === faRobot ? " actif" : ""), faInfoRobot(k).nom); b.type = "button"; b.addEventListener("click", () => { faRobot = k; faAffiche = 100; dessinerFantome(); }); sel.appendChild(b); });
     zone.appendChild(sel);
     faBarreFiltres(zone, true);
     const rows = faFiltrer(faRows.filter((d) => faRobotCle(d) === faRobot));
     const a = faAgreger(rows);
-    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + rows.length + " paris de ce robot (filtres appliqués), " + Math.min(faAffiche, rows.length) + " affichés dans la liste" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
+    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + rows.length + " paris de cet agent (filtres appliqués), " + Math.min(faAffiche, rows.length) + " affichés dans la liste" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
 
     const c = el("div", "carte");
     c.style.borderTop = "4px solid " + info.couleur;
@@ -1814,10 +1818,7 @@
     faPied(zone);
   }
 
-  $("btn-agent").addEventListener("click", () => aller("agent"));
-  $("btn-fantome").addEventListener("click", () => aller("fantome"));
-  $("btn-fantome-retour").addEventListener("click", () => aller("paris"));
-  $("btn-agent-retour").addEventListener("click", () => aller("paris"));
+  $("btn-agent-retour").addEventListener("click", () => aller("fantome"));
 
   function dessinerAnalyse() {
     const zone = $("analyse-contenu");

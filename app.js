@@ -6,7 +6,7 @@
   });
 
   const $ = (id) => document.getElementById(id);
-  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent" };
+  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent", fantome: "Agent fantôme" };
   let pageCourante = "collecte";
   let minuteur = null;
   let matchsCache = [];
@@ -82,7 +82,7 @@
     document.querySelectorAll(".page").forEach((p) => p.classList.add("cache"));
     $("page-" + page).classList.remove("cache");
     document.querySelectorAll(".onglets button").forEach((b) =>
-      b.classList.toggle("actif", b.dataset.page === page || (page === "agent" && b.dataset.page === "paris")));
+      b.classList.toggle("actif", b.dataset.page === page || ((page === "agent" || page === "fantome") && b.dataset.page === "paris")));
     $("titre-page").textContent = TITRES[page];
     rafraichir();
   }
@@ -109,6 +109,7 @@
       else if (pageCourante === "analyse") await chargerAnalyse();
       else if (pageCourante === "paris") await chargerParis();
       else if (pageCourante === "agent") await chargerAgent();
+      else if (pageCourante === "fantome") await chargerFantome();
       else if (pageCourante === "reglages") await chargerReglages();
       else if (pageCourante === "alertes") await chargerAlertes();
       else if (pageCourante === "notif") await chargerReglageNotif();
@@ -1303,7 +1304,7 @@
     return l;
   }
 
-  function courbeSvg(points, fmtY) {
+  function courbeAgentSvg(points, fmtY) {
     const W = 320, H = 110, P = 8;
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("class", "courbe-agent");
@@ -1412,7 +1413,7 @@
     if (jours.length >= 2) {
       const c = el("div", "carte");
       c.appendChild(el("strong", null, "Gain cumulé par jour (mise plate)"));
-      const sv = courbeSvg(jours.map((j) => ({ y: j.cumul })), (v) => sgn(v) + " u");
+      const sv = courbeAgentSvg(jours.map((j) => ({ y: j.cumul })), (v) => sgn(v) + " u");
       if (sv) c.appendChild(sv);
       zone.appendChild(c);
     }
@@ -1444,14 +1445,208 @@
       const c = el("div", "carte");
       c.appendChild(el("strong", null, nom + " · banque " + u2(r.banque) + " u (" + (r.variation >= 0 ? "+" : "") + fmtNb(r.variation * 100, 2) + " %)"));
       c.appendChild(el("p", "petit", "Mise moyenne " + (r.miseMoyenne === null ? "—" : fmtNb(r.miseMoyenne * 100, 2) + " %") + " de la banque · mise maximale " + (r.miseMax === null ? "—" : fmtNb(r.miseMax * 100, 2) + " %") + " · creux maximal " + fmtNb(r.creux * 100, 2) + " % · " + r.nbMiseNulle + " pari" + (r.nbMiseNulle > 1 ? "s" : "") + " à mise nulle" + (r.nbManquant ? " (dont " + r.nbManquant + " sans p ou sans cote)" : "")));
-      const sv = courbeSvg(r.courbe.map((p) => ({ y: p.banque })), (v) => u2(v) + " u");
+      const sv = courbeAgentSvg(r.courbe.map((p) => ({ y: p.banque })), (v) => u2(v) + " u");
       if (sv) c.appendChild(sv); else c.appendChild(el("p", "discret petit", "Pas encore de pari réglé : pas de courbe."));
       c.appendChild(el("p", "discret petit", "En attente de règlement (hors banque) : " + r.attente.n + " décision" + (r.attente.n > 1 ? "s" : "") + ", mises " + u2(r.attente.mises) + " u" + (lignesV.some((d) => (d.statut === "gagne" || d.statut === "perdu" || d.statut === "annule") && !d.regle_le) ? " · certaines décisions réglées n'ont pas d'heure de règlement : elles attendent." : "")));
       zone.appendChild(c);
     });
   }
 
+
+  /* ---------- page « Agent fantôme » (v2.39) : lecture seule de la vue app_paris_fantome, ARGENT FICTIF ---------- */
+  // Aucune écriture ; la vue est créée par la Collecte. Mise fixe 10 € (1 % de 1 000 €), ROI = gain / mises.
+  const FA_DEPART = 1000, FA_MISE = 10;
+  let faRows = [], faLignesLues = 0, faPartielle = false, faSignature = null, faAffiche = 100;
+
+  async function chargerToutesFantome() {
+    const PAGE = 200, out = [];
+    for (let de = 0; de < 100000; de += PAGE) {
+      const r = await sb.from("app_paris_fantome").select("*")
+        .order("heure_decision_utc", { ascending: true }).order("n", { ascending: true }).range(de, de + PAGE - 1);
+      if (r.error) return { data: out, error: out.length ? null : r.error, partielle: out.length > 0 };
+      const d = r.data || [];
+      out.push(...d);
+      if (d.length < PAGE) break;
+    }
+    return { data: out, error: null, partielle: false };
+  }
+
+  async function chargerFantome() {
+    const zone = $("fantome-contenu");
+    const r = await chargerToutesFantome();
+    if (r.error) {
+      vider(zone);
+      const c = el("div", "carte");
+      c.appendChild(el("strong", null, "En attente des données"));
+      c.appendChild(el("p", "discret petit", "La liste des paris fantômes n'est pas lisible pour le moment."));
+      zone.appendChild(c);
+      faSignature = "erreur";
+      return;
+    }
+    const sig = JSON.stringify((r.data || []).map((d) => [d.n, d.resultat, d.heure_fin_carte_utc, d.importe_le]));
+    if (sig === faSignature && zone.firstChild) return;
+    faSignature = sig;
+    faLignesLues = (r.data || []).length;
+    faPartielle = !!r.partielle;
+    faRows = r.data || [];
+    const yAvant = window.scrollY;
+    dessinerFantome();
+    if (yAvant > 0) window.scrollTo(0, yAvant);
+  }
+
+  // résultat lu tel qu'il arrive ; une valeur non reconnue n'est jamais devinée : elle compte en attente et est signalée
+  function faStatut(x) {
+    const s = String(x === null || x === undefined ? "" : x).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+    if (/^(gagn|win|won)/.test(s)) return "gagne";
+    if (/^(perd|lost|loss|lose)/.test(s)) return "perdu";
+    if (/^(annul|void|rembours)/.test(s)) return "annule";
+    if (s === "" || /^(en_?attente|attente|pending|en cours)/.test(s)) return "attente";
+    return "inconnu";
+  }
+  const eur = (x) => (x === null || x === undefined || x === "" || isNaN(Number(x)) ? "—" : Number(x).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €");
+  const sgnEur = (x) => (Number(x) > 0 ? "+" : "") + eur(x);
+  function faGain(d, st) {
+    if (st === "gagne") { const c = Number(d.cote); return isFinite(c) && c > 0 ? FA_MISE * (c - 1) : null; }
+    if (st === "perdu") return -FA_MISE;
+    return 0;
+  }
+  function faAgreger(rows) {
+    const a = { n: rows.length, gagnes: 0, perdus: 0, annules: 0, attente: 0, inconnus: 0, sansCote: 0, gain: 0, mises: 0 };
+    rows.forEach((d) => {
+      const st = faStatut(d.resultat);
+      if (st === "gagne" || st === "perdu") {
+        const g = faGain(d, st);
+        if (g === null) { a.sansCote++; return; }
+        if (st === "gagne") a.gagnes++; else a.perdus++;
+        a.gain += g; a.mises += FA_MISE;
+      } else if (st === "annule") a.annules++;
+      else if (st === "inconnu") { a.inconnus++; a.attente++; }
+      else a.attente++;
+    });
+    a.termines = a.gagnes + a.perdus;
+    a.roi = a.mises > 0 ? a.gain / a.mises : null;
+    a.reussite = a.termines > 0 ? a.gagnes / a.termines : null;
+    return a;
+  }
+  function faLigneStats(a) {
+    const l = el("span", "roi-ligne");
+    l.appendChild(el("strong", null, "ROI " + (a.roi === null ? "—" : fmtNb(a.roi * 100, 1) + " %")));
+    l.appendChild(document.createTextNode(" · réussite " + (a.reussite === null ? "—" : fmtNb(a.reussite * 100, 0) + " %") + " · " + a.n + " pari" + (a.n > 1 ? "s" : "") + " (" + a.termines + " terminé" + (a.termines > 1 ? "s" : "") + ") · gain " + (a.termines ? sgnEur(a.gain) : "—") + " "));
+    const b = badgeFaible(a.termines); if (b) l.appendChild(b);
+    return l;
+  }
+  const faPhase = (d) => { const p = String(d.phase || "").toLowerCase(); return p.startsWith("avant") ? "avant" : (p.startsWith("direct") ? "direct" : "inconnue"); };
+  const faNomPhase = { avant: "Avant match", direct: "En direct", inconnue: "Phase inconnue" };
+  const faHeure = (iso) => (iso ? heurePar(iso) : "—");
+
+  function dessinerFantome() {
+    const zone = $("fantome-contenu");
+    vider(zone);
+    zone.appendChild(el("div", "bandeau fantome", "👻 ARGENT FICTIF : aucune mise réelle. Banque de départ 1 000 €, mise fixe 10 € (1 %) par pari. Lecture seule."));
+    const tot = faAgreger(faRows);
+    const banque = FA_DEPART + tot.gain;
+
+    // bandeau de synthèse
+    const c = el("div", "carte");
+    c.appendChild(el("h3", "titre-version", "Banque fictive : " + eur(banque)));
+    c.appendChild(el("p", "discret petit", "Départ " + eur(FA_DEPART) + " · variation " + (tot.termines ? sgnEur(tot.gain) : "—") + (tot.termines ? " (" + sgn(tot.gain / FA_DEPART * 100) + " %)" : "")));
+    c.appendChild(el("p", null, tot.n + " pari" + (tot.n > 1 ? "s" : "") + " · " + tot.gagnes + " gagné" + (tot.gagnes > 1 ? "s" : "") + " · " + tot.perdus + " perdu" + (tot.perdus > 1 ? "s" : "") + " · " + tot.attente + " en attente" + (tot.annules ? " · " + tot.annules + " annulé" + (tot.annules > 1 ? "s" : "") : "")));
+    c.appendChild(faLigneStats(tot));
+    if (tot.inconnus) c.appendChild(el("p", "discret petit", "⚠ " + tot.inconnus + " résultat(s) non reconnu(s), comptés en attente et affichés tels quels dans la liste."));
+    if (tot.sansCote) c.appendChild(el("p", "discret petit", "⚠ " + tot.sansCote + " pari(s) gagné(s) sans cote : non comptés dans le gain."));
+    zone.appendChild(c);
+
+    zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, " + Math.min(faAffiche, faRows.length) + " affichés dans la liste" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
+
+    if (!faRows.length) {
+      const v = el("div", "carte");
+      v.appendChild(el("strong", null, "Aucun pari pour le moment"));
+      v.appendChild(el("p", "discret petit", "Les paris de l'agent fantôme apparaîtront ici après le prochain import."));
+      zone.appendChild(v);
+      return;
+    }
+
+    // courbe de la banque, pari après pari (paris terminés, par heure de règlement)
+    const fin = faRows.filter((d) => { const st = faStatut(d.resultat); return st === "gagne" || st === "perdu" || st === "annule"; })
+      .sort((x, y) => String(x.heure_fin_carte_utc || x.heure_decision_utc).localeCompare(String(y.heure_fin_carte_utc || y.heure_decision_utc)) || (Number(x.n) - Number(y.n)));
+    const cb = el("div", "carte");
+    cb.appendChild(el("strong", null, "Courbe de la banque (pari après pari)"));
+    if (fin.length >= 2) {
+      let b = FA_DEPART; const pts = [{ y: b }];
+      fin.forEach((d) => { const g = faGain(d, faStatut(d.resultat)); b += g === null ? 0 : g; pts.push({ y: b }); });
+      const sv = courbeAgentSvg(pts, (v) => eur(v));
+      if (sv) cb.appendChild(sv);
+    } else cb.appendChild(el("p", "discret petit", "La courbe apparaît à partir de 2 paris terminés."));
+    zone.appendChild(cb);
+
+    // tableaux par phase puis par famille × phase
+    const grp = (rows, cle) => { const m = new Map(); rows.forEach((d) => { const k = cle(d); if (!m.has(k)) m.set(k, []); m.get(k).push(d); }); return m; };
+    const cp = el("div", "carte");
+    cp.appendChild(el("strong", null, "Par phase"));
+    ["avant", "direct", "inconnue"].forEach((ph) => {
+      const r = faRows.filter((d) => faPhase(d) === ph);
+      if (!r.length) return;
+      const l = el("div", "ligne-carte"); l.style.display = "block";
+      l.appendChild(el("div", null, faNomPhase[ph]));
+      l.appendChild(faLigneStats(faAgreger(r)));
+      cp.appendChild(l);
+    });
+    zone.appendChild(cp);
+
+    const fams = Array.from(grp(faRows, (d) => (aVal(d.famille) ? String(d.famille) : "famille inconnue")).entries()).sort((x, y) => y[1].length - x[1].length);
+    fams.forEach(([nom, rows]) => {
+      const cf = el("div", "carte");
+      cf.appendChild(el("strong", null, nom));
+      const l0 = el("div", "ligne-carte"); l0.style.display = "block";
+      l0.appendChild(el("div", "discret petit", "Toutes phases"));
+      l0.appendChild(faLigneStats(faAgreger(rows)));
+      cf.appendChild(l0);
+      ["avant", "direct", "inconnue"].forEach((ph) => {
+        const r = rows.filter((d) => faPhase(d) === ph);
+        if (!r.length) return;
+        const l = el("div", "ligne-carte"); l.style.display = "block";
+        l.appendChild(el("div", "discret petit", faNomPhase[ph]));
+        l.appendChild(faLigneStats(faAgreger(r)));
+        cf.appendChild(l);
+      });
+      zone.appendChild(cf);
+    });
+
+    // liste des paris, du plus récent au plus ancien
+    zone.appendChild(el("h3", null, "Les paris, du plus récent au plus ancien"));
+    const liste = faRows.slice().sort((x, y) => String(y.heure_decision_utc).localeCompare(String(x.heure_decision_utc)) || (Number(y.n) - Number(x.n)));
+    liste.slice(0, faAffiche).forEach((d) => {
+      const st = faStatut(d.resultat);
+      const cp2 = el("div", "carte" + (st === "perdu" ? " fa-perdu" : ""));
+      const t = el("div", null);
+      t.appendChild(el("strong", null, (aVal(d.equipe1) ? d.equipe1 : "?") + " – " + (aVal(d.equipe2) ? d.equipe2 : "?")));
+      t.appendChild(el("div", "discret petit", faHeure(d.heure_decision_utc) + " · " + (aVal(d.carte_nom) ? d.carte_nom : (aVal(d.carte) ? "carte " + d.carte : "carte ?")) + " · " + faNomPhase[faPhase(d)] + (aVal(d.round) ? " · round " + d.round : "") + (aVal(d.score_e1_e2) ? " · score " + d.score_e1_e2 : "")));
+      cp2.appendChild(t);
+      const p = Number(d.p), pTxt = isFinite(p) && aVal(d.p) ? fmtNb(p <= 1 ? p * 100 : p, 1) + " %" : "—";
+      cp2.appendChild(el("p", null, (aVal(d.famille) ? d.famille + " · " : "") + (aVal(d.pari) ? d.pari : "pari ?") + " · proba " + pTxt + " · cote " + (aVal(d.cote) ? fmtNb(d.cote, 2) : "—")));
+      const r = el("p", null);
+      if (st === "inconnu") r.appendChild(el("span", "puce avenir", String(d.resultat)));
+      else r.appendChild(puceStatut(st === "attente" ? "en_attente" : st));
+      const g = faGain(d, st);
+      if (st === "gagne" || st === "perdu") r.appendChild(document.createTextNode(" " + (g === null ? "gain —" : sgnEur(g)) + (aVal(d.heure_fin_carte_utc) ? " · réglé " + faHeure(d.heure_fin_carte_utc) : "")));
+      cp2.appendChild(r);
+      zone.appendChild(cp2);
+    });
+    if (liste.length > faAffiche) {
+      const b = el("button", "bouton secondaire", "Afficher 100 de plus (" + (liste.length - faAffiche) + " restants)");
+      b.type = "button";
+      b.addEventListener("click", () => { faAffiche += 100; dessinerFantome(); });
+      zone.appendChild(b);
+    }
+
+    // pied de page : heure du dernier import
+    const imp = faRows.map((d) => d.importe_le).filter(Boolean).sort().pop();
+    zone.appendChild(el("p", "discret petit", "Dernier import : " + (imp ? faHeure(imp) : "—")));
+  }
+
   $("btn-agent").addEventListener("click", () => aller("agent"));
+  $("btn-fantome").addEventListener("click", () => aller("fantome"));
+  $("btn-fantome-retour").addEventListener("click", () => aller("paris"));
   $("btn-agent-retour").addEventListener("click", () => aller("paris"));
 
   function dessinerAnalyse() {

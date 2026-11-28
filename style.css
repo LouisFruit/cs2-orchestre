@@ -322,4 +322,5 @@ details summary{cursor:pointer;font-weight:600}
 .roi-ligne{font-size:.95rem}
 .courbe-agent{width:100%;height:auto;color:var(--accent);margin:6px 0}
 .courbe-txt{fill:var(--discret);font-size:11px}
-#btn-agent{width:100%;margin-bottom:10px}
+#btn-agent,#btn-fantome{width:100%;margin-bottom:10px}
+.fa-perdu{border-left:4px solid var(--rouge)}

@@ -1561,6 +1561,13 @@
     if (c && faNum(d[c]) !== null) return faNum(d[c]);
     return m === "A" ? FA_MISE_A : null;
   }
+  // mise B ou C égale à 0 : le robot n'aurait pas parié avec cette méthode (exclu des compteurs, visible dans la liste)
+  function faExclu(d) {
+    const m = faModeEff();
+    if (m === "A") return false;
+    const c = faCols[m].mise;
+    return !!c && faNum(d[c]) === 0;
+  }
   function faGain(d, st) {
     if (st !== "gagne" && st !== "perdu") return 0;
     const m = faModeEff(), c = faCols[m].gain;
@@ -1580,7 +1587,7 @@
 
   // points de la banque (ordre de règlement) et pire baisse
   function faCourbe(rows) {
-    const fin = rows.filter((d) => { const st = faStatut(d.resultat); return st === "gagne" || st === "perdu" || st === "annule"; })
+    const fin = rows.filter((d) => { const st = faStatut(d.resultat); return (st === "gagne" || st === "perdu") && !faExclu(d); })
       .sort((x, y) => String(x.heure_fin_carte_utc || x.heure_decision_utc).localeCompare(String(y.heure_fin_carte_utc || y.heure_decision_utc)) || (Number(x.n) - Number(y.n)));
     let b = FA_DEPART; const pts = [];
     fin.forEach((d) => { const g = faGain(d, faStatut(d.resultat)); b += g === null ? 0 : g; pts.push({ t: Date.parse(d.heure_fin_carte_utc || d.heure_decision_utc), y: b }); });
@@ -1590,17 +1597,19 @@
   }
 
   function faAgreger(rows) {
-    const a = { n: rows.length, gagnes: 0, perdus: 0, annules: 0, attente: 0, inconnus: 0, sansGain: 0, gain: 0, mises: 0, coteS: 0, coteN: 0 };
+    const a = { n: 0, exclus: 0, gagnes: 0, perdus: 0, annules: 0, attente: 0, inconnus: 0, sansGain: 0, gain: 0, mises: 0, coteS: 0, coteN: 0 };
     rows.forEach((d) => {
       const st = faStatut(d.resultat);
+      if (faExclu(d)) { a.exclus++; return; }
+      if (st === "annule") { a.annules++; return; }
+      a.n++;
       const c = faNum(d.cote); if (c !== null) { a.coteS += c; a.coteN++; }
       if (st === "gagne" || st === "perdu") {
         const g = faGain(d, st), m = faMise(d);
         if (g === null || m === null) { a.sansGain++; return; }
         if (st === "gagne") a.gagnes++; else a.perdus++;
         a.gain += g; a.mises += m;
-      } else if (st === "annule") a.annules++;
-      else if (st === "inconnu") { a.inconnus++; a.attente++; }
+      } else if (st === "inconnu") { a.inconnus++; a.attente++; }
       else a.attente++;
     });
     a.termines = a.gagnes + a.perdus;
@@ -1700,7 +1709,7 @@
       if (!faRows.some((d) => faRobotCle(d) === k)) { c.appendChild(el("div", "discret petit", "Aucun pari pour l'instant")); return c; }
       c.setAttribute("role", "button"); c.tabIndex = 0;
       c.appendChild(el("div", "fa-banque", eur(a.banque)));
-      c.appendChild(el("div", "discret petit", a.n + " paris · " + a.gagnes + " G / " + a.perdus + " P"));
+      c.appendChild(el("div", "discret petit", a.n + " paris · " + a.gagnes + " G / " + a.perdus + " P" + (a.annules ? " · " + a.annules + " annulé" + (a.annules > 1 ? "s" : "") : "")));
       c.appendChild(el("div", null, "Réussite " + (a.reussite === null ? "—" : fmtNb(a.reussite * 100, 0) + " %")));
       c.appendChild(el("div", null, "Cote moy. " + (a.coteMoy === null ? "—" : fmtNb(a.coteMoy, 2))));
       c.appendChild(el("div", null, "ROI " + (a.roi === null ? "—" : fmtNb(a.roi * 100, 1) + " %")));
@@ -1716,7 +1725,7 @@
     zone.appendChild(grille);
     if (cles.includes("v1")) { const g2 = el("div", "fa-grille fa-grille-ref"); g2.appendChild(carte("v1", true)); zone.appendChild(g2); }
     const alertes = [];
-    cles.forEach((k) => { const a = stats[k]; if (a.inconnus) alertes.push(faInfoRobot(k).nom + " : " + a.inconnus + " résultat(s) non reconnu(s), comptés en attente"); if (a.sansGain) alertes.push(faInfoRobot(k).nom + " : " + a.sansGain + " pari(s) terminé(s) sans mise ou gain, non comptés"); });
+    cles.forEach((k) => { const a = stats[k]; if (a.inconnus) alertes.push(faInfoRobot(k).nom + " : " + a.inconnus + " résultat(s) non reconnu(s), comptés en cours"); if (a.sansGain) alertes.push(faInfoRobot(k).nom + " : " + a.sansGain + " pari(s) terminé(s) sans mise ou gain, non comptés"); });
     if (alertes.length) zone.appendChild(el("p", "discret petit", "⚠ " + alertes.join(" · ")));
     zone.appendChild(el("p", "discret petit", "Touche un robot pour voir son détail."));
 
@@ -1753,9 +1762,9 @@
     c.style.borderTop = "4px solid " + info.couleur;
     c.appendChild(el("strong", null, "Banque fictive : " + eur(a.banque)));
     c.appendChild(el("p", "discret petit", "Départ " + eur(FA_DEPART) + " · mise " + FA_COLS[faModeEff()].nom + " · pire baisse " + (a.pire > 0 ? "−" + eur(a.pire) + " (−" + fmtNb(a.pirePct, 1) + " %)" : "—")));
-    c.appendChild(el("p", null, a.n + " pari" + (a.n > 1 ? "s" : "") + " · " + a.gagnes + " gagné" + (a.gagnes > 1 ? "s" : "") + " · " + a.perdus + " perdu" + (a.perdus > 1 ? "s" : "") + " · " + a.attente + " en attente" + (a.annules ? " · " + a.annules + " annulé" + (a.annules > 1 ? "s" : "") : "") + " · cote moyenne " + (a.coteMoy === null ? "—" : fmtNb(a.coteMoy, 2))));
+    c.appendChild(el("p", null, a.n + " pari" + (a.n > 1 ? "s" : "") + " · " + a.gagnes + " gagné" + (a.gagnes > 1 ? "s" : "") + " · " + a.perdus + " perdu" + (a.perdus > 1 ? "s" : "") + " · " + a.attente + " en cours" + (a.annules ? " · " + a.annules + " annulé" + (a.annules > 1 ? "s" : "") + " (non compté" + (a.annules > 1 ? "s" : "") + ")" : "") + (a.exclus ? " · " + a.exclus + " non pris par cette méthode (non compté" + (a.exclus > 1 ? "s" : "") + ")" : "") + " · cote moyenne " + (a.coteMoy === null ? "—" : fmtNb(a.coteMoy, 2))));
     c.appendChild(faLigneStats(a));
-    if (a.inconnus) c.appendChild(el("p", "discret petit", "⚠ " + a.inconnus + " résultat(s) non reconnu(s), comptés en attente et affichés tels quels."));
+    if (a.inconnus) c.appendChild(el("p", "discret petit", "⚠ " + a.inconnus + " résultat(s) non reconnu(s), comptés en cours et affichés tels quels."));
     if (a.sansGain) c.appendChild(el("p", "discret petit", "⚠ " + a.sansGain + " pari(s) terminé(s) sans mise ou gain : non comptés."));
     zone.appendChild(c);
     if (!rows.length) { zone.appendChild(el("div", "carte", faRows.some((d) => faRobotCle(d) === faRobot) ? "Aucun pari avec ces filtres." : "Aucun pari pour l'instant.")); faPied(zone); return; }
@@ -1781,7 +1790,7 @@
     const liste = rows.slice().sort((x, y) => String(y.heure_decision_utc).localeCompare(String(x.heure_decision_utc)) || (Number(y.n) - Number(x.n)));
     liste.slice(0, faAffiche).forEach((d) => {
       const st = faStatut(d.resultat);
-      const cp = el("div", "carte" + (st === "perdu" ? " fa-perdu" : ""));
+      const cp = el("div", "carte" + (st === "perdu" ? " fa-perdu" : "") + (st === "annule" ? " fa-annule" : ""));
       const t = el("div", null);
       t.appendChild(el("strong", null, (aVal(d.equipe1) ? d.equipe1 : "?") + " – " + (aVal(d.equipe2) ? d.equipe2 : "?")));
       t.appendChild(el("div", "discret petit", faHeure(d.heure_decision_utc) + " · " + (aVal(d.carte_nom) ? d.carte_nom : (aVal(d.carte) ? "carte " + d.carte : "carte ?")) + " · " + faNomPhase[faPhase(d)] + (faPhase(d) === "direct" && aVal(d.round) ? " · round " + d.round : "") + (faPhase(d) === "direct" && aVal(d.score_e1_e2) ? " · score " + d.score_e1_e2 : "")));
@@ -1790,9 +1799,10 @@
       cp.appendChild(el("p", null, (aVal(d.famille) ? d.famille + " · " : "") + faPariTxt(d) + " · proba " + pTxt + " · cote " + (aVal(d.cote) ? fmtNb(d.cote, 2) : "—")));
       const r = el("p", null);
       if (st === "inconnu") r.appendChild(el("span", "puce avenir", String(d.resultat)));
-      else r.appendChild(puceStatut(st === "attente" ? "en_attente" : st));
-      const m = faMise(d), g = faGain(d, st);
-      r.appendChild(document.createTextNode(" mise " + (m === null ? "—" : eur(m)) + ((st === "gagne" || st === "perdu") ? " · " + (g === null ? "gain —" : sgnEur(g)) + (aVal(d.heure_fin_carte_utc) ? " · réglé " + faHeure(d.heure_fin_carte_utc) : "") : "")));
+      else if (st === "attente") r.appendChild(el("span", "puce avenir", "En cours"));
+      else r.appendChild(puceStatut(st));
+      const excl = faExclu(d), m = excl ? null : faMise(d), g = faGain(d, st);
+      r.appendChild(document.createTextNode(" mise " + (m === null ? "—" : eur(m)) + (excl ? " (non pris par cette méthode)" : (st === "annule" ? " (remboursé)" : "")) + ((st === "gagne" || st === "perdu") && !excl ? " · " + (g === null ? "gain —" : sgnEur(g)) + (aVal(d.heure_fin_carte_utc) ? " · réglé " + faHeure(d.heure_fin_carte_utc) : "") : "")));
       cp.appendChild(r);
       zone.appendChild(cp);
     });

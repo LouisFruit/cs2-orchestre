@@ -1535,6 +1535,17 @@
   const faPhase = (d) => { const p = String(d.phase || "").toLowerCase(); return p.startsWith("avant") ? "avant" : (p.startsWith("direct") ? "direct" : "inconnue"); };
   const faNomPhase = { avant: "Avant match", direct: "En direct", inconnue: "Phase inconnue" };
   const faHeure = (iso) => (iso ? heurePar(iso) : "—");
+  // « equipe1 / equipe2 » dans le texte du pari → nom de l'équipe ; ligne et sens ajoutés seulement s'ils ne sont pas déjà dans le texte
+  function faPariTxt(d) {
+    if (!aVal(d.pari)) return "pari ?";
+    let t = String(d.pari);
+    if (aVal(d.equipe1)) t = t.replace(/equipe1/g, d.equipe1);
+    if (aVal(d.equipe2)) t = t.replace(/equipe2/g, d.equipe2);
+    const bas = t.toLowerCase();
+    if (aVal(d.sens) && !bas.includes(String(d.sens).toLowerCase())) t += " · sens " + d.sens;
+    if (aVal(d.ligne) && !bas.includes(String(Number(d.ligne))) && !bas.includes(String(d.ligne))) t += " · ligne " + d.ligne;
+    return t;
+  }
   const faFam = (d) => (aVal(d.famille) ? String(d.famille) : "famille inconnue");
 
   // repère les colonnes de mise / gain réellement remplies dans la vue
@@ -1668,6 +1679,7 @@
     faReperer();
     const cles = [];
     faRows.forEach((d) => { const k = faRobotCle(d); if (!cles.includes(k)) cles.push(k); });
+    ["safe", "modere", "risque"].forEach((k) => { if (!cles.includes(k)) cles.push(k); });
     cles.sort((a, b) => { const ia = FA_ORDRE.indexOf(a), ib = FA_ORDRE.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
     if (faRobot && !cles.includes(faRobot)) faRobot = null;
     if (faRobot) dessinerFantomeRobot(zone, cles); else dessinerFantomeAccueil(zone, cles);
@@ -1676,21 +1688,17 @@
   function dessinerFantomeAccueil(zone, cles) {
     faBarreFiltres(zone, true);
     zone.appendChild(el("p", "discret petit", "Lignes lues : " + faLignesLues + " · " + faRows.length + " paris, tous robots" + (faPartielle ? " · ATTENTION : lecture incomplète" : "")));
-    if (!faRows.length) {
-      const v = el("div", "carte");
-      v.appendChild(el("strong", null, "Aucun pari pour le moment"));
-      v.appendChild(el("p", "discret petit", "Les paris des robots fantômes apparaîtront ici après le prochain import."));
-      zone.appendChild(v);
-      return;
-    }
+    if (!faRows.length) zone.appendChild(el("p", "discret petit", "Aucun pari pour le moment : ils apparaîtront ici après le prochain import."));
     const filtre = faFiltrer(faRows);
     const stats = {}; cles.forEach((k) => { stats[k] = faAgreger(filtre.filter((d) => faRobotCle(d) === k)); });
 
     const carte = (k, ref) => {
       const a = stats[k], info = faInfoRobot(k);
       const c = el("div", "carte fa-carte" + (ref ? " fa-ref" : ""));
-      c.style.borderTopColor = info.couleur; c.setAttribute("role", "button"); c.tabIndex = 0;
+      c.style.borderTopColor = info.couleur;
       const t = el("strong", null, info.nom); t.style.color = info.couleur; c.appendChild(t);
+      if (!faRows.some((d) => faRobotCle(d) === k)) { c.appendChild(el("div", "discret petit", "Aucun pari pour l'instant")); return c; }
+      c.setAttribute("role", "button"); c.tabIndex = 0;
       c.appendChild(el("div", "fa-banque", eur(a.banque)));
       c.appendChild(el("div", "discret petit", a.n + " paris · " + a.gagnes + " G / " + a.perdus + " P"));
       c.appendChild(el("div", null, "Réussite " + (a.reussite === null ? "—" : fmtNb(a.reussite * 100, 0) + " %")));
@@ -1750,7 +1758,7 @@
     if (a.inconnus) c.appendChild(el("p", "discret petit", "⚠ " + a.inconnus + " résultat(s) non reconnu(s), comptés en attente et affichés tels quels."));
     if (a.sansGain) c.appendChild(el("p", "discret petit", "⚠ " + a.sansGain + " pari(s) terminé(s) sans mise ou gain : non comptés."));
     zone.appendChild(c);
-    if (!rows.length) { zone.appendChild(el("div", "carte", "Aucun pari avec ces filtres.")); faPied(zone); return; }
+    if (!rows.length) { zone.appendChild(el("div", "carte", faRows.some((d) => faRobotCle(d) === faRobot) ? "Aucun pari avec ces filtres." : "Aucun pari pour l'instant.")); faPied(zone); return; }
 
     const cb = el("div", "carte");
     cb.appendChild(el("strong", null, "Courbe de la banque (pari après pari)"));
@@ -1776,10 +1784,10 @@
       const cp = el("div", "carte" + (st === "perdu" ? " fa-perdu" : ""));
       const t = el("div", null);
       t.appendChild(el("strong", null, (aVal(d.equipe1) ? d.equipe1 : "?") + " – " + (aVal(d.equipe2) ? d.equipe2 : "?")));
-      t.appendChild(el("div", "discret petit", faHeure(d.heure_decision_utc) + " · " + (aVal(d.carte_nom) ? d.carte_nom : (aVal(d.carte) ? "carte " + d.carte : "carte ?")) + " · " + faNomPhase[faPhase(d)] + (aVal(d.round) ? " · round " + d.round : "") + (aVal(d.score_e1_e2) ? " · score " + d.score_e1_e2 : "")));
+      t.appendChild(el("div", "discret petit", faHeure(d.heure_decision_utc) + " · " + (aVal(d.carte_nom) ? d.carte_nom : (aVal(d.carte) ? "carte " + d.carte : "carte ?")) + " · " + faNomPhase[faPhase(d)] + (faPhase(d) === "direct" && aVal(d.round) ? " · round " + d.round : "") + (faPhase(d) === "direct" && aVal(d.score_e1_e2) ? " · score " + d.score_e1_e2 : "")));
       cp.appendChild(t);
       const p = faNum(d.p), pTxt = p !== null ? fmtNb(p <= 1 ? p * 100 : p, 1) + " %" : "—";
-      cp.appendChild(el("p", null, (aVal(d.famille) ? d.famille + " · " : "") + (aVal(d.pari) ? d.pari : "pari ?") + " · proba " + pTxt + " · cote " + (aVal(d.cote) ? fmtNb(d.cote, 2) : "—")));
+      cp.appendChild(el("p", null, (aVal(d.famille) ? d.famille + " · " : "") + faPariTxt(d) + " · proba " + pTxt + " · cote " + (aVal(d.cote) ? fmtNb(d.cote, 2) : "—")));
       const r = el("p", null);
       if (st === "inconnu") r.appendChild(el("span", "puce avenir", String(d.resultat)));
       else r.appendChild(puceStatut(st === "attente" ? "en_attente" : st));

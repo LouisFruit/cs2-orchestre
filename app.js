@@ -3309,6 +3309,7 @@
   function reelProfil(p) { return REEL_PROFILS[p] || [String(p || "?"), "#8b98a7"]; }
   function reelLigneTxt(l) {
     if (aVal(l.cote_min) && aVal(l.cote_max)) return "Pose si cote entre " + fmtNb(l.cote_min, 2) + " et " + fmtNb(l.cote_max, 2);
+    if (aVal(l.cote_min)) return "Parie si PIWI paie au moins " + fmtNb(l.cote_min, 2);
     return "Voir la cote";
   }
   function arreterReelMin() { if (reelMin) { clearInterval(reelMin); reelMin = null; } }
@@ -3401,13 +3402,13 @@
     const dec = tousObs.filter((r) => r.statut === "pris_en_test" || r.statut === "pas_pose");
     const pris = tousObs.filter((r) => r.statut === "pris_en_test");
     const moy = (arr) => arr.length ? arr.reduce((s, x) => s + x, 0) / arr.length : null;
-    const ecart = moy(pris.filter((r) => aVal(r.cote_obtenue) && aVal(r.cote_min_pose) && aVal(r.cote_max_pose)).map((r) => Number(r.cote_obtenue) - (Number(r.cote_min_pose) + Number(r.cote_max_pose)) / 2));
+    const ecart = moy(pris.filter((r) => aVal(r.cote_obtenue) && aVal(r.cote_min_pose)).map((r) => Number(r.cote_obtenue) - (aVal(r.cote_max_pose) ? (Number(r.cote_min_pose) + Number(r.cote_max_pose)) / 2 : Number(r.cote_min_pose))));
     const delai = moy(pris.filter((r) => aVal(r.delai_capture_secondes)).map((r) => Number(r.delai_capture_secondes)));
     const gt = pris.filter((r) => aVal(r.gain_test)).reduce((s, r) => s + Number(r.gain_test), 0);
     const b = el("div", "carte");
     b.appendChild(el("strong", null, "Bilan observation · 7 derniers jours"));
     b.appendChild(el("div", null, tousObs.length + " alerte" + (tousObs.length > 1 ? "s" : "") + " · " + pris.length + " prise" + (pris.length > 1 ? "s" : "") + " en test" + (dec.length ? " (" + fmtNb(pris.length / dec.length * 100, 0) + " % des décidées)" : "")));
-    b.appendChild(el("div", null, "Écart cote PIWI / milieu de la fourchette : " + (ecart === null ? "—" : (ecart > 0 ? "+" : "") + fmtNb(ecart, 2))));
+    b.appendChild(el("div", null, "Écart cote PIWI / cote minimum (ou milieu de la fourchette) : " + (ecart === null ? "—" : (ecart > 0 ? "+" : "") + fmtNb(ecart, 2))));
     b.appendChild(el("div", null, "Délai alerte → capture (moyen) : " + (delai === null ? "—" : reelDuree(delai))));
     b.appendChild(el("div", null, "Gain test (10 € fictifs à plat) : " + (pris.some((r) => aVal(r.gain_test)) ? sgnEur(gt) : "—")));
     const bf2 = badgeFaible(pris.filter((r) => aVal(r.gain_test)).length); if (bf2) b.appendChild(bf2);
@@ -3487,7 +3488,10 @@
     const verifier = () => {
       const l = lignes.find((x) => x.id === choix), c = reelNum(champCote.value);
       avert.textContent = ""; avert.style.color = "";
-      if (l && c !== null && (c < Number(l.cote_min) || c > Number(l.cote_max))) { avert.textContent = "⚠ Cote hors fourchette (" + fmtNb(l.cote_min, 2) + " – " + fmtNb(l.cote_max, 2) + ")."; avert.style.color = "var(--retard)"; }
+      if (l && c !== null) {
+        if (aVal(l.cote_max)) { if (c < Number(l.cote_min) || c > Number(l.cote_max)) { avert.textContent = "⚠ Cote hors fourchette (" + fmtNb(l.cote_min, 2) + " – " + fmtNb(l.cote_max, 2) + ")."; avert.style.color = "var(--retard)"; } }
+        else if (c < Number(l.cote_min)) { avert.textContent = "⚠ Cote trop basse : il faut au moins " + fmtNb(l.cote_min, 2) + "."; avert.style.color = "var(--retard)"; }
+      }
     };
     champCote.addEventListener("input", verifier);
 
@@ -3514,7 +3518,7 @@
       c.appendChild(el("strong", null, REEL_STATUTS[a.statut]));
       if (a.statut === "pas_pose") c.appendChild(el("div", null, "Raison : " + (REEL_RAISONS[a.raison_pas_pose] || a.raison_pas_pose) + (aVal(a.raison_texte) ? " · " + a.raison_texte : "")));
       else {
-        c.appendChild(el("div", null, "Cote " + (a.statut === "pose" ? "obtenue" : "PIWI vue") + " : " + fmtNb(a.cote_obtenue, 2) + (a.hors_fourchette ? " ⚠ hors fourchette" : "")));
+        c.appendChild(el("div", null, "Cote " + (a.statut === "pose" ? "obtenue" : "PIWI vue") + " : " + fmtNb(a.cote_obtenue, 2) + (a.hors_fourchette ? (aVal(a.cote_max_pose) ? " ⚠ hors fourchette" : " ⚠ sous le minimum") : "")));
         if (a.statut === "pose") c.appendChild(el("div", null, "Mise réelle : " + eur(a.mise_reelle) + (aVal(a.gain_reel) ? " · gain " + sgnEur(a.gain_reel) : " · en cours")));
         else if (aVal(a.gain_test)) c.appendChild(el("div", null, "Gain test (10 € fictifs) : " + sgnEur(a.gain_test)));
       }

@@ -334,3 +334,12 @@ details summary{cursor:pointer;font-weight:600}
 .fa-annule{opacity:.55}
 
 .age-cote.age-n{color:inherit}.age-cote.age-o{color:var(--retard);font-weight:600}.age-cote.age-r{color:var(--rouge);font-weight:600}
+
+/* v2.43 : page Réel */
+.reel-ligne{cursor:pointer}
+.reel-ligne.reel-choisie{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.reel-ligne.reel-posee{border-color:var(--ok)}
+#page-reel input,#page-reel select{width:100%;margin:6px 0}
+#page-reel select{background:#0f1419;border:1px solid var(--bord);color:var(--texte);border-radius:10px;padding:12px;font-size:1rem}
+#page-reel .bouton{margin-top:10px;width:100%}
+#btn-reel{width:100%;margin:6px 0 10px}

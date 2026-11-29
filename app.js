@@ -6,7 +6,7 @@
   });
 
   const $ = (id) => document.getElementById(id);
-  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent v0", fantome: "Agents" };
+  const TITRES = { collecte: "Collecte", direct: "En direct", matchs: "Matchs", analyse: "Analyse", paris: "Paris", reglages: "Réglages", alertes: "Alertes", notif: "Réglage des alertes", agent: "Agent v0", fantome: "Agents", reel: "Réel" };
   let pageCourante = "collecte";
   let minuteur = null;
   let matchsCache = [];
@@ -50,6 +50,8 @@
   }
   function montrerApp() {
     if (location.hash === "#alertes") pageCourante = "alertes";
+    const mr = /^#reel-(\d+)$/.exec(location.hash || "");
+    if (mr) { pageCourante = "reel"; reelId = Number(mr[1]); }
     $("vue-connexion").classList.add("cache");
     $("vue-app").classList.remove("cache");
     aller(pageCourante);
@@ -82,8 +84,9 @@
     document.querySelectorAll(".page").forEach((p) => p.classList.add("cache"));
     $("page-" + page).classList.remove("cache");
     document.querySelectorAll(".onglets button").forEach((b) =>
-      b.classList.toggle("actif", b.dataset.page === page || (page === "agent" && b.dataset.page === "fantome")));
+      b.classList.toggle("actif", b.dataset.page === page || ((page === "agent" || page === "reel") && b.dataset.page === "fantome")));
     $("titre-page").textContent = TITRES[page];
+    if (page !== "reel") arreterReelMin();
     rafraichir();
   }
 
@@ -109,7 +112,8 @@
       else if (pageCourante === "analyse") await chargerAnalyse();
       else if (pageCourante === "paris") await chargerParis();
       else if (pageCourante === "agent") await chargerAgent();
-      else if (pageCourante === "fantome") await chargerFantome();
+      else if (pageCourante === "fantome") { majBoutonReel(); await chargerFantome(); }
+      else if (pageCourante === "reel") await chargerReel();
       else if (pageCourante === "reglages") await chargerReglages();
       else if (pageCourante === "alertes") await chargerAlertes();
       else if (pageCourante === "notif") await chargerReglageNotif();
@@ -3288,6 +3292,288 @@
   $("fiche-fermer").addEventListener("click", fermerFiche);
   $("fiche").addEventListener("click", (e) => { if (e.target === $("fiche")) fermerFiche(); });
 
+
+  /* ---------- page « Réel » (v2.43) : alertes de pari (OBSERVATION / REEL), ARGENT RÉEL ---------- */
+  const REEL_BANQUE = 250;
+  const REEL_PROFILS = { safe: ["🟢 SAFE", "#3fb950"], modere: ["🟡 MODÉRÉ", "#d29922"], risque: ["🔴 RISQUÉ", "#f85149"] };
+  const REEL_STATUTS = { en_attente: "À décider", pose: "Posé", pas_pose: "Pas posé", pris_en_test: "Pris en test", annulee: "Annulée", expiree: "Expirée" };
+  const REEL_RAISONS = { ligne_absente_piwi: "Ligne absente chez PIWI", ligne_fermee: "Ligne fermée", cote_hors_fourchette: "Cote hors fourchette", pas_le_temps: "Pas le temps", trop_tard: "Trop tard", autre: "Autre" };
+  let reelId = null, reelRows = [], reelSig = "", reelMin = null, reelNotifMode = null;
+
+  function reelDuree(s) {
+    if (s === null || s === undefined || isNaN(s)) return "—";
+    const n = Math.max(0, Math.round(s)), m = Math.floor(n / 60), r = n % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+  function reelNum(t) { const x = Number(String(t || "").trim().replace(",", ".")); return isFinite(x) && x > 0 ? x : null; }
+  function reelProfil(p) { return REEL_PROFILS[p] || [String(p || "?"), "#8b98a7"]; }
+  function reelLigneTxt(l) {
+    if (aVal(l.cote_min) && aVal(l.cote_max)) return "Pose si cote entre " + fmtNb(l.cote_min, 2) + " et " + fmtNb(l.cote_max, 2);
+    return "Voir la cote";
+  }
+  function arreterReelMin() { if (reelMin) { clearInterval(reelMin); reelMin = null; } }
+
+  function ouvrirReel(id) {
+    reelId = id || null; reelSig = "";
+    if (pageCourante === "reel") { rafraichir(); window.scrollTo(0, 0); } else aller("reel");
+  }
+  $("btn-reel").addEventListener("click", () => ouvrirReel(null));
+  $("btn-reel-retour").addEventListener("click", () => { if (reelId) { reelId = null; reelSig = ""; rafraichir(); } else aller("fantome"); });
+
+  async function majBoutonReel() {
+    try {
+      const r = await sb.from("app_alertes_reelles").select("id").eq("statut", "en_attente");
+      const n = r.error ? 0 : (r.data || []).length;
+      $("btn-reel").textContent = "💰 Réel" + (n ? " (" + n + " à décider)" : "");
+    } catch (_) { /* sans importance */ }
+  }
+
+  async function chargerReel() {
+    const [a, f, n] = await Promise.all([
+      sb.from("app_alertes_reelles").select("*").order("heure_decision", { ascending: false }).limit(300),
+      sb.from("app_hltv_flux_etat").select("*"),
+      sb.from("notif_reglages").select("mode").eq("famille", "alerte_observation").maybeSingle()
+    ]);
+    $("btn-reel-retour").textContent = reelId ? "← Liste des alertes" : "← Agents";
+    dessinerReelFlux(f.error ? null : (f.data || []), !!f.error);
+    if (a.error) {
+      const z = $("reel-contenu"); vider(z);
+      z.appendChild(el("p", "discret petit", "Les alertes ne sont pas lisibles pour le moment."));
+      reelSig = "erreur"; return;
+    }
+    reelRows = a.data || [];
+    reelNotifMode = n.data ? n.data.mode : null;
+    const sig = JSON.stringify([reelId, reelNotifMode, reelRows.map((r) => [r.id, r.mode, r.statut, r.round_faux, r.resultat, r.gain_reel, r.gain_test, r.cote_obtenue])]);
+    if (sig === reelSig) return;
+    reelSig = sig;
+    dessinerReel();
+  }
+
+  function dessinerReelFlux(rows, erreur) {
+    const z = $("reel-flux"); vider(z);
+    if (erreur) { z.appendChild(el("div", "bandeau", "Témoin HLTV : non lisible pour le moment.")); return; }
+    const l = (rows || []).slice().sort((x, y) => new Date(y.maj_le || 0) - new Date(x.maj_le || 0))[0];
+    const age = l && l.maj_le ? (Date.now() - new Date(l.maj_le).getTime()) / 1000 : null;
+    if (!l || age === null || age > 120) {
+      z.appendChild(el("div", "bandeau rouge", "⚠ Témoin HLTV : lecteur arrêté" + (l ? " (dernier signe il y a " + reelDuree(age) + ")" : " (aucune donnée)") + ". Vérifier HLTV."));
+      return;
+    }
+    const etat = String(l.etat || "");
+    const mauvais = etat === "coupe" || etat === "verification_hltv";
+    let txt = "Témoin HLTV : ";
+    if (etat === "verification_hltv") txt += "HLTV demande de vérifier que tu es humain : vérification à faire";
+    else if (etat === "coupe") txt += "flux coupé : vérification HLTV";
+    else txt += (etat || "état inconnu");
+    if (l.dernier_round_utc) txt += " · dernier round reçu il y a " + reelDuree((Date.now() - new Date(l.dernier_round_utc).getTime()) / 1000);
+    if (l.match_en_cours) txt += " · " + l.match_en_cours;
+    const b = el("div", "bandeau " + (mauvais ? "rouge" : (etat === "ok" ? "ok" : "alerte")), (mauvais ? "⚠ " : "") + txt);
+    z.appendChild(b);
+    if (aVal(l.message)) z.appendChild(el("p", "discret petit", l.message));
+  }
+
+  function reelBandeaux(zone, modeAlerte) {
+    zone.appendChild(el("div", "bandeau rouge", "💰 ARGENT RÉEL · PIWI247 · banque " + REEL_BANQUE + " €, mise 10 € · tu poses toi-même"));
+    const mode = modeAlerte || (reelRows[0] ? reelRows[0].mode : "OBSERVATION");
+    if (mode === "OBSERVATION") zone.appendChild(el("div", "bandeau alerte", "👁 OBSERVATION : aucun pari. Mets le pari dans le bulletin PIWI SANS valider, puis fais une capture."));
+  }
+
+  function dessinerReel() {
+    arreterReelMin();
+    const z = $("reel-contenu"); vider(z);
+    const a = reelId ? reelRows.find((r) => r.id === reelId) : null;
+    reelBandeaux(z, a ? a.mode : null);
+    if (a) dessinerReelAlerte(z, a); else { reelId = null; $("btn-reel-retour").textContent = "← Agents"; dessinerReelListe(z); }
+  }
+
+  function dessinerReelListe(z) {
+    const poses = reelRows.filter((r) => r.statut === "pose");
+    const gain = poses.reduce((s, r) => s + (aVal(r.gain_reel) ? Number(r.gain_reel) : 0), 0);
+    const misesT = poses.filter((r) => aVal(r.gain_reel)).reduce((s, r) => s + Number(r.mise_reelle), 0);
+    const enCours = poses.filter((r) => !aVal(r.gain_reel)).reduce((s, r) => s + Number(r.mise_reelle), 0);
+    const c = el("div", "carte");
+    c.appendChild(el("strong", null, "Banque réelle"));
+    c.appendChild(el("div", "fa-banque", eur(REEL_BANQUE + gain)));
+    c.appendChild(el("div", "discret petit", poses.length + " pari" + (poses.length > 1 ? "s" : "") + " posé" + (poses.length > 1 ? "s" : "") + " · gain " + (poses.some((r) => aVal(r.gain_reel)) ? sgnEur(gain) : "—") + " · ROI " + (misesT > 0 ? fmtNb(gain / misesT * 100, 1) + " %" : "—") + (enCours > 0 ? " · " + eur(enCours) + " en jeu" : "")));
+    const bf = badgeFaible(poses.filter((r) => aVal(r.gain_reel)).length); if (bf) c.appendChild(bf);
+    z.appendChild(c);
+
+    const tousObs = reelRows.filter((r) => r.mode === "OBSERVATION" && Date.now() - new Date(r.heure_decision).getTime() < 7 * 86400000);
+    const dec = tousObs.filter((r) => r.statut === "pris_en_test" || r.statut === "pas_pose");
+    const pris = tousObs.filter((r) => r.statut === "pris_en_test");
+    const moy = (arr) => arr.length ? arr.reduce((s, x) => s + x, 0) / arr.length : null;
+    const ecart = moy(pris.filter((r) => aVal(r.cote_obtenue) && aVal(r.cote_min_pose) && aVal(r.cote_max_pose)).map((r) => Number(r.cote_obtenue) - (Number(r.cote_min_pose) + Number(r.cote_max_pose)) / 2));
+    const delai = moy(pris.filter((r) => aVal(r.delai_capture_secondes)).map((r) => Number(r.delai_capture_secondes)));
+    const gt = pris.filter((r) => aVal(r.gain_test)).reduce((s, r) => s + Number(r.gain_test), 0);
+    const b = el("div", "carte");
+    b.appendChild(el("strong", null, "Bilan observation · 7 derniers jours"));
+    b.appendChild(el("div", null, tousObs.length + " alerte" + (tousObs.length > 1 ? "s" : "") + " · " + pris.length + " prise" + (pris.length > 1 ? "s" : "") + " en test" + (dec.length ? " (" + fmtNb(pris.length / dec.length * 100, 0) + " % des décidées)" : "")));
+    b.appendChild(el("div", null, "Écart cote PIWI / milieu de la fourchette : " + (ecart === null ? "—" : (ecart > 0 ? "+" : "") + fmtNb(ecart, 2))));
+    b.appendChild(el("div", null, "Délai alerte → capture (moyen) : " + (delai === null ? "—" : reelDuree(delai))));
+    b.appendChild(el("div", null, "Gain test (10 € fictifs à plat) : " + (pris.some((r) => aVal(r.gain_test)) ? sgnEur(gt) : "—")));
+    const bf2 = badgeFaible(pris.filter((r) => aVal(r.gain_test)).length); if (bf2) b.appendChild(bf2);
+    z.appendChild(b);
+
+    const actif = reelNotifMode !== "lecture";
+    const bn = el("button", "bouton secondaire", "🔔 Notifications d'observation : " + (actif ? "ACTIVÉES (toucher pour couper)" : "COUPÉES (toucher pour activer)"));
+    bn.type = "button";
+    bn.addEventListener("click", async () => {
+      bn.disabled = true;
+      const r = await sb.from("notif_reglages").update({ mode: actif ? "lecture" : "push", maj_le: new Date().toISOString() }).eq("famille", "alerte_observation");
+      if (r.error) { bn.textContent = "Réglage impossible, réessaie"; bn.disabled = false; return; }
+      reelSig = ""; rafraichir();
+    });
+    z.appendChild(bn);
+    z.appendChild(el("p", "discret petit", "Les alertes en argent réel sont toujours notifiées (non coupables)."));
+    z.appendChild(el("p", "discret petit", "Comparaison avec les agents fictifs : disponible dès qu'il y aura des paris posés."));
+
+    z.appendChild(el("h2", null, "Alertes"));
+    if (!reelRows.length) z.appendChild(el("p", "discret petit", "Aucune alerte pour le moment : elles apparaîtront ici dès que l'agent en envoie une."));
+    reelRows.forEach((r) => {
+      const p = reelProfil(r.profil);
+      const k = el("div", "carte fa-carte"); k.style.borderTopColor = p[1]; k.setAttribute("role", "button"); k.tabIndex = 0;
+      const t = el("strong", null, "#" + r.numero + " · " + p[0] + (r.essai ? " · ESSAI" : "") + (r.mode === "REEL" ? " · RÉEL" : " · observation")); t.style.color = p[1]; k.appendChild(t);
+      k.appendChild(el("div", null, (r.equipe1 || "?") + " – " + (r.equipe2 || "?") + " · carte " + (aVal(r.carte) ? r.carte : "?") + (aVal(r.score_e1_e2) ? " · " + r.score_e1_e2 : "") + (aVal(r.round) ? " · round " + r.round : "")));
+      k.appendChild(el("div", "discret petit", (REEL_STATUTS[r.statut] || r.statut) + " · " + heurePar(r.heure_decision) + (aVal(r.gain_reel) ? " · gain " + sgnEur(r.gain_reel) : "") + (aVal(r.gain_test) ? " · gain test " + sgnEur(r.gain_test) : "") + (r.round_faux ? " · ⚠ round douteux" : "")));
+      k.addEventListener("click", () => ouvrirReel(r.id));
+      z.appendChild(k);
+    });
+  }
+
+  async function reelCompresser(fichier) {
+    const bmp = await createImageBitmap(fichier);
+    const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement("canvas"); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+    cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+    return await new Promise((ok, ko) => cv.toBlob((b) => (b ? ok(b) : ko(new Error("image illisible"))), "image/jpeg", 0.7));
+  }
+  async function reelEnvoyerCapture(id, fichier) {
+    if (!fichier) return { chemin: null, le: null };
+    const blob = await reelCompresser(fichier);
+    const chemin = id + "-" + Date.now() + ".jpg";
+    const r = await sb.storage.from("captures-reel").upload(chemin, blob, { contentType: "image/jpeg" });
+    if (r.error) throw r.error;
+    return { chemin: chemin, le: fichier.lastModified ? new Date(fichier.lastModified).toISOString() : null };
+  }
+
+  function dessinerReelAlerte(z, a) {
+    const p = reelProfil(a.profil), lignes = Array.isArray(a.lignes) ? a.lignes : [];
+    const tete = el("div", "carte fa-carte"); tete.style.borderTopColor = p[1];
+    const t = el("strong", null, p[0] + " · " + (a.famille || "alerte") + (a.essai ? " · ESSAI" : "")); t.style.color = p[1]; tete.appendChild(t);
+    tete.appendChild(el("div", null, (a.equipe1 || "?") + " – " + (a.equipe2 || "?")));
+    tete.appendChild(el("div", null, "Carte " + (aVal(a.carte) ? a.carte : "?") + (aVal(a.score_e1_e2) ? " · score " + a.score_e1_e2 : "") + (aVal(a.round) ? " · round " + a.round : "") + (a.phase === "direct" ? " · direct" : (a.phase === "avant" ? " · avant match" : ""))));
+    tete.appendChild(el("div", "discret petit", "Alerte #" + a.numero + " · " + (a.mode === "REEL" ? "ARGENT RÉEL" : "observation") + " · mise " + eur(a.mise_proposee)));
+    const age = el("div", "discret petit"); tete.appendChild(age);
+    z.appendChild(tete);
+    const majAge = () => {
+      if (!age.isConnected) { arreterReelMin(); return; }
+      let s = "Alerte envoyée il y a " + reelDuree((Date.now() - new Date(a.heure_decision).getTime()) / 1000);
+      if (a.statut === "en_attente" && aVal(a.valide_jusqua)) {
+        const reste = (new Date(a.valide_jusqua).getTime() - Date.now()) / 1000;
+        s += reste > 0 ? " · valable encore " + reelDuree(reste) : " · ⚠ validité dépassée";
+      }
+      age.textContent = s;
+    };
+    majAge(); reelMin = setInterval(majAge, 1000);
+
+    if (a.round_faux) z.appendChild(el("div", "bandeau rouge", "⚠ Round douteux signalé par l'agent" + (aVal(a.motif_annulation) ? " : " + a.motif_annulation : "") + (a.statut === "pose" ? ". Le pari reste engagé." : "")));
+    if (a.statut === "annulee") z.appendChild(el("div", "bandeau rouge", "Alerte ANNULÉE" + (aVal(a.motif_annulation) ? " : " + a.motif_annulation : "") + ". Ne pose rien."));
+    if (a.statut === "expiree") z.appendChild(el("div", "bandeau alerte", "Alerte EXPIRÉE : un round plus récent existe ou la validité est dépassée. Ne pose rien."));
+
+    const decidee = a.statut === "pose" || a.statut === "pas_pose" || a.statut === "pris_en_test";
+    const ouverte = a.statut === "en_attente";
+    let choix = null;
+    const champCote = el("input"); champCote.type = "text"; champCote.setAttribute("inputmode", "decimal"); champCote.placeholder = a.mode === "REEL" ? "Cote obtenue (ex. 1,85)" : "Cote vue chez PIWI (ex. 1,85)";
+    const avert = el("div", "discret petit");
+    const verifier = () => {
+      const l = lignes.find((x) => x.id === choix), c = reelNum(champCote.value);
+      avert.textContent = ""; avert.style.color = "";
+      if (l && c !== null && (c < Number(l.cote_min) || c > Number(l.cote_max))) { avert.textContent = "⚠ Cote hors fourchette (" + fmtNb(l.cote_min, 2) + " – " + fmtNb(l.cote_max, 2) + ")."; avert.style.color = "var(--retard)"; }
+    };
+    champCote.addEventListener("input", verifier);
+
+    z.appendChild(el("h2", null, "Menu : " + lignes.length + " ligne" + (lignes.length > 1 ? "s" : "")));
+    lignes.forEach((l) => {
+      const posee = a.ligne_posee_id === l.id;
+      const k = el("div", "carte reel-ligne" + (posee ? " reel-posee" : "")); k.dataset.id = l.id;
+      k.appendChild(el("strong", null, (posee ? "✔ " : "") + l.pari_clair));
+      k.appendChild(el("div", null, reelLigneTxt(l)));
+      const det = [];
+      if (aVal(l.p)) det.push("proba " + fmtNb(Number(l.p) * 100, 0) + " %");
+      if (aVal(l.cote_relevee)) det.push("cote relevée " + fmtNb(l.cote_relevee, 2) + (aVal(l.age_cote_s) ? " (âge " + reelDuree(l.age_cote_s) + ")" : ""));
+      if (aVal(l.resultat)) det.push({ gagne: "gagné", perdu: "perdu", annule: "annulé" }[l.resultat] || l.resultat);
+      if (det.length) k.appendChild(el("div", "discret petit", det.join(" · ")));
+      if (ouverte) {
+        k.setAttribute("role", "button"); k.tabIndex = 0;
+        k.addEventListener("click", () => { choix = l.id; z.querySelectorAll(".reel-ligne").forEach((x) => x.classList.toggle("reel-choisie", x.dataset.id === String(l.id))); verifier(); });
+      }
+      z.appendChild(k);
+    });
+
+    if (decidee) {
+      const c = el("div", "carte");
+      c.appendChild(el("strong", null, REEL_STATUTS[a.statut]));
+      if (a.statut === "pas_pose") c.appendChild(el("div", null, "Raison : " + (REEL_RAISONS[a.raison_pas_pose] || a.raison_pas_pose) + (aVal(a.raison_texte) ? " · " + a.raison_texte : "")));
+      else {
+        c.appendChild(el("div", null, "Cote " + (a.statut === "pose" ? "obtenue" : "PIWI vue") + " : " + fmtNb(a.cote_obtenue, 2) + (a.hors_fourchette ? " ⚠ hors fourchette" : "")));
+        if (a.statut === "pose") c.appendChild(el("div", null, "Mise réelle : " + eur(a.mise_reelle) + (aVal(a.gain_reel) ? " · gain " + sgnEur(a.gain_reel) : " · en cours")));
+        else if (aVal(a.gain_test)) c.appendChild(el("div", null, "Gain test (10 € fictifs) : " + sgnEur(a.gain_test)));
+      }
+      if (aVal(a.delai_decision_secondes)) c.appendChild(el("div", "discret petit", "Décidé " + reelDuree(a.delai_decision_secondes) + " après l'alerte" + (aVal(a.delai_capture_secondes) ? " · capture " + reelDuree(a.delai_capture_secondes) + " après" : "")));
+      if (aVal(a.capture)) {
+        const bv = el("button", "bouton-mini", "Voir la capture"); bv.type = "button";
+        bv.addEventListener("click", async () => {
+          const r = await sb.storage.from("captures-reel").createSignedUrl(a.capture, 300);
+          if (r.error || !r.data) { bv.textContent = "Capture illisible"; return; }
+          window.open(r.data.signedUrl, "_blank");
+        });
+        c.appendChild(bv);
+      }
+      z.appendChild(c);
+      return;
+    }
+    if (!ouverte) return;
+
+    const f = el("div", "carte");
+    f.appendChild(el("strong", null, a.mode === "REEL" ? "Ta décision" : "Ton test (sans valider)"));
+    f.appendChild(el("div", "discret petit", "Choisis d'abord une ligne du menu en la touchant."));
+    f.appendChild(champCote); f.appendChild(avert);
+    let champMise = null;
+    if (a.mode === "REEL") { champMise = el("input"); champMise.type = "text"; champMise.setAttribute("inputmode", "decimal"); champMise.value = String(a.mise_proposee).replace(".", ","); f.appendChild(el("div", "discret petit", "Mise réelle (€)")); f.appendChild(champMise); }
+    const fichier = el("input"); fichier.type = "file"; fichier.accept = "image/*";
+    f.appendChild(el("div", "discret petit", "Capture d'écran du bulletin (facultative)")); f.appendChild(fichier);
+    const msg = el("div", "discret petit"); f.appendChild(msg);
+    const erreur = (t) => { msg.textContent = t; msg.style.color = "var(--rouge)"; };
+    const bOui = el("button", "bouton", a.mode === "REEL" ? "✅ Posé" : "✅ Pris en test"); bOui.type = "button";
+    bOui.addEventListener("click", async () => {
+      msg.style.color = "";
+      if (choix === null) return erreur("Choisis une ligne du menu.");
+      const c = reelNum(champCote.value); if (c === null || c <= 1) return erreur("Indique la cote (supérieure à 1).");
+      let mise = 10; if (champMise) { mise = reelNum(champMise.value); if (mise === null) return erreur("Mise invalide."); }
+      bOui.disabled = true; msg.textContent = "Envoi…";
+      try {
+        const cap = await reelEnvoyerCapture(a.id, fichier.files && fichier.files[0]);
+        const r = a.mode === "REEL"
+          ? await sb.rpc("app_poser_alerte", { p_id: a.id, p_ligne_id: choix, p_cote: c, p_mise: mise, p_capture: cap.chemin, p_capture_le: cap.le })
+          : await sb.rpc("app_noter_test_alerte", { p_id: a.id, p_ligne_id: choix, p_cote: c, p_capture: cap.chemin, p_capture_le: cap.le });
+        if (r.error) throw r.error;
+        reelSig = ""; rafraichir();
+      } catch (e) { erreur("Échec : " + (e && e.message ? e.message : e)); bOui.disabled = false; }
+    });
+    f.appendChild(bOui);
+    const raisons = a.mode === "REEL" ? ["ligne_fermee", "cote_hors_fourchette", "trop_tard", "autre"] : ["ligne_absente_piwi", "ligne_fermee", "cote_hors_fourchette", "pas_le_temps", "autre"];
+    const sel = el("select"); raisons.forEach((x) => { const o = el("option", null, REEL_RAISONS[x]); o.value = x; sel.appendChild(o); });
+    f.appendChild(el("div", "discret petit", "Si tu ne le fais pas : pourquoi ?")); f.appendChild(sel);
+    const bNon = el("button", "bouton secondaire", a.mode === "REEL" ? "❌ Pas posé" : "❌ Pas pris"); bNon.type = "button";
+    bNon.addEventListener("click", async () => {
+      bNon.disabled = true; msg.style.color = ""; msg.textContent = "Envoi…";
+      const r = await sb.rpc("app_pas_poser_alerte", { p_id: a.id, p_raison: sel.value, p_texte: null });
+      if (r.error) { erreur("Échec : " + r.error.message); bNon.disabled = false; return; }
+      reelSig = ""; rafraichir();
+    });
+    f.appendChild(bNon);
+    z.appendChild(f);
+  }
+
   /* ---------- démarrage ---------- */
   (async function init() {
     const { data } = await sb.auth.getSession();
@@ -3295,7 +3581,10 @@
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
       navigator.serviceWorker.addEventListener("message", (e) => {
-        if (e.data && e.data.aller === "alertes" && !$("vue-app").classList.contains("cache")) aller("alertes");
+        if (!e.data || $("vue-app").classList.contains("cache")) return;
+        const mr = /#reel-(\d+)$/.exec(String(e.data.url || ""));
+        if (mr) ouvrirReel(Number(mr[1]));
+        else if (e.data.aller === "alertes") aller("alertes");
       });
     }
     sb.auth.onAuthStateChange((evenement) => { if (evenement === "SIGNED_OUT") montrerConnexion(); });

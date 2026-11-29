@@ -21,7 +21,7 @@ self.addEventListener("notificationclick", (event) => {
   const url = (event.notification.data && event.notification.data.url) || "./index.html#alertes";
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((liste) => {
     for (const c of liste) {
-      if ("focus" in c) { c.postMessage({ aller: "alertes" }); return c.focus(); }
+      if ("focus" in c) { c.postMessage({ aller: "alertes", url: url }); return c.focus(); }
     }
     return self.clients.openWindow(url);
   }));

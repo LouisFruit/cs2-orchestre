@@ -332,3 +332,5 @@ details summary{cursor:pointer;font-weight:600}
 .fa-carte .fa-banque{font-size:.95rem;font-weight:700;margin:2px 0}
 .fa-ref{opacity:.6}
 .fa-annule{opacity:.55}
+
+.age-cote.age-n{color:inherit}.age-cote.age-o{color:var(--retard);font-weight:600}.age-cote.age-r{color:var(--rouge);font-weight:600}

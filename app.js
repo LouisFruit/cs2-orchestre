@@ -1471,7 +1471,7 @@
     C: { mise: ["mise_c", "mise_kelly", "mise_kelly4", "mise_k4"], gain: ["gain_c", "gain_kelly", "gain_kelly4", "gain_k4"], nom: "Kelly ¼" }
   };
   let faRows = [], faLignesLues = 0, faPartielle = false, faSignature = null, faAffiche = 100;
-  let faRobot = null, faPeriode = "tout", faFamille = "toutes", faMode = "A", faCols = { A: {}, B: {}, C: {} };
+  let faRobot = null, faPeriode = "tout", faFamille = "toutes", faMode = "A", faAge = "tous", faCols = { A: {}, B: {}, C: {} };
 
   async function chargerToutesFantome() {
     const PAGE = 200, out = [];
@@ -1583,11 +1583,14 @@
     return cote !== null && cote > 0 ? mise * (cote - 1) : null;
   }
 
+  // âge de la cote en secondes (colonne age_cote_s) ; null si absent (v1, ou ligne sans âge)
+  function faAgeS(d) { const v = faNum(d.age_cote_s); return v === null || v < 0 ? null : v; }
+  function faAgeTxt(s) { const m = Math.floor(s / 60), r = Math.round(s % 60); return m + ":" + (r < 10 ? "0" : "") + r; }
   function faFiltrer(rows) {
     let lim = null;
     if (faPeriode === "7j") lim = Date.now() - 7 * 86400e3;
     if (faPeriode === "30j") lim = Date.now() - 30 * 86400e3;
-    return rows.filter((d) => (lim === null || Date.parse(d.heure_decision_utc) >= lim) && (faFamille === "toutes" || faFam(d) === faFamille));
+    return rows.filter((d) => (lim === null || Date.parse(d.heure_decision_utc) >= lim) && (faFamille === "toutes" || faFam(d) === faFamille) && (faAge === "tous" || (faAgeS(d) !== null && faAgeS(d) <= 120)));
   }
 
   // points de la banque (ordre de règlement) et pire baisse
@@ -1678,7 +1681,9 @@
     barre("Famille", [["toutes", "Toutes"]].concat(fams.map((f) => [f, f])), faFamille, (v) => { faFamille = v; });
     if (avecMise) barre("Mise", ["A", "B", "C"].map((m) => [m, m + " · " + FA_COLS[m].nom]), faMode, (v) => { faMode = v; });
     if (faMode !== "A" && faModeEff() === "A") zone.appendChild(el("p", "discret petit", "Les colonnes de mise « " + FA_COLS[faMode].nom + " » sont vides pour le moment : mise A (10 € fixes) affichée."));
-    if (faPeriode !== "tout" || faFamille !== "toutes") zone.appendChild(el("p", "discret petit", "Filtres actifs : la banque ne compte que les paris filtrés."));
+    barre("Âge de la cote", [["tous", "Tous"], ["2min", "≤ 2 min"]], faAge === "tous" ? "tous" : "2min", (v) => { faAge = v === "tous" ? "tous" : "2min"; });
+    if (faAge !== "tous") { const sans = faRows.filter((d) => faAgeS(d) === null).length; if (sans) zone.appendChild(el("p", "discret petit", sans + " pari(s) sans âge de cote : exclus tant que ce filtre est actif.")); }
+    if (faPeriode !== "tout" || faFamille !== "toutes" || faAge !== "tous") zone.appendChild(el("p", "discret petit", "Filtres actifs : la banque ne compte que les paris filtrés."));
   }
 
   function faPied(zone) {
@@ -1799,6 +1804,8 @@
       const t = el("div", null);
       t.appendChild(el("strong", null, (aVal(d.equipe1) ? d.equipe1 : "?") + " – " + (aVal(d.equipe2) ? d.equipe2 : "?")));
       t.appendChild(el("div", "discret petit", faHeure(d.heure_decision_utc) + " · " + (aVal(d.carte_nom) ? d.carte_nom : (aVal(d.carte) ? "carte " + d.carte : "carte ?")) + " · " + faNomPhase[faPhase(d)] + (faPhase(d) === "direct" && aVal(d.round) ? " · round " + d.round : "") + (faPhase(d) === "direct" && aVal(d.score_e1_e2) ? " · score " + d.score_e1_e2 : "")));
+      const ag = faAgeS(d);
+      if (ag !== null) { const sa = el("span", "age-cote " + (ag <= 120 ? "age-n" : ag <= 600 ? "age-o" : "age-r"), "âge cote " + faAgeTxt(ag)); t.lastChild.appendChild(document.createTextNode(" · ")); t.lastChild.appendChild(sa); }
       cp.appendChild(t);
       const p = faNum(d.p), pTxt = p !== null ? fmtNb(p <= 1 ? p * 100 : p, 1) + " %" : "—";
       cp.appendChild(el("p", null, (aVal(d.famille) ? d.famille + " · " : "") + faPariTxt(d) + " · proba " + pTxt + " · cote " + (aVal(d.cote) ? fmtNb(d.cote, 2) : "—")));

@@ -3333,7 +3333,7 @@
     const [a, f, n] = await Promise.all([
       sb.from("app_alertes_reelles").select("*").order("heure_decision", { ascending: false }).limit(300),
       sb.from("app_hltv_flux_etat").select("*"),
-      sb.from("notif_reglages").select("mode").eq("famille", "alerte_observation").maybeSingle()
+      sb.from("notif_reglages").select("famille,mode").in("famille", ["alerte_observation", "alerte_obs_safe", "alerte_obs_modere", "alerte_obs_risque"])
     ]);
     $("btn-reel-retour").textContent = reelId ? "← Liste des alertes" : "← Agents";
     dessinerReelFlux(f.error ? null : (f.data || []), !!f.error);
@@ -3343,7 +3343,7 @@
       reelSig = "erreur"; return;
     }
     reelRows = a.data || [];
-    reelNotifMode = n.data ? n.data.mode : null;
+    reelNotifMode = {}; (n.data || []).forEach((x) => { reelNotifMode[x.famille] = x.mode; });
     const sig = JSON.stringify([reelId, reelNotifMode, reelRows.map((r) => [r.id, r.mode, r.statut, r.round_faux, r.resultat, r.gain_reel, r.gain_test, r.cote_obtenue])]);
     if (sig === reelSig) return;
     reelSig = sig;
@@ -3414,16 +3414,24 @@
     const bf2 = badgeFaible(pris.filter((r) => aVal(r.gain_test)).length); if (bf2) b.appendChild(bf2);
     z.appendChild(b);
 
-    const actif = reelNotifMode !== "lecture";
-    const bn = el("button", "bouton secondaire", "🔔 Notifications d'observation : " + (actif ? "ACTIVÉES (toucher pour couper)" : "COUPÉES (toucher pour activer)"));
-    bn.type = "button";
-    bn.addEventListener("click", async () => {
-      bn.disabled = true;
-      const r = await sb.from("notif_reglages").update({ mode: actif ? "lecture" : "push", maj_le: new Date().toISOString() }).eq("famille", "alerte_observation");
-      if (r.error) { bn.textContent = "Réglage impossible, réessaie"; bn.disabled = false; return; }
-      reelSig = ""; rafraichir();
+    const cn = el("div", "carte");
+    cn.appendChild(el("strong", null, "🔔 Notifications d'observation, par profil"));
+    const parProfil = ["safe", "modere", "risque"].filter((k) => reelNotifMode["alerte_obs_" + k] !== undefined);
+    const familles = parProfil.length ? parProfil.map((k) => ["alerte_obs_" + k, reelProfil(k)[0]]) : [["alerte_observation", "Toutes les alertes d'observation"]];
+    familles.forEach((f) => {
+      const actif = reelNotifMode[f[0]] !== "lecture";
+      const bn = el("button", "bouton secondaire", f[1] + " : " + (actif ? "notification ACTIVÉE (toucher pour couper)" : "notification COUPÉE (toucher pour activer)"));
+      bn.type = "button";
+      bn.addEventListener("click", async () => {
+        bn.disabled = true;
+        const r = await sb.from("notif_reglages").update({ mode: actif ? "lecture" : "push", maj_le: new Date().toISOString() }).eq("famille", f[0]);
+        if (r.error) { bn.textContent = "Réglage impossible, réessaie"; bn.disabled = false; return; }
+        reelSig = ""; rafraichir();
+      });
+      cn.appendChild(bn);
     });
-    z.appendChild(bn);
+    cn.appendChild(el("p", "discret petit", "Couper une notification ne supprime rien : l'alerte reste enregistrée et visible ici."));
+    z.appendChild(cn);
     z.appendChild(el("p", "discret petit", "Les alertes en argent réel sont toujours notifiées (non coupables)."));
     z.appendChild(el("p", "discret petit", "Comparaison avec les agents fictifs : disponible dès qu'il y aura des paris posés."));
 
